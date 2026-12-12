@@ -1,0 +1,889 @@
+import * as cheerio from "cheerio";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { companies, jobPostings, syncLogs } from "@/db/schema";
+import { ensureSeeded } from "@/db/seed";
+import { isIsraelLocation } from "./format";
+
+export interface NormalizedJob {
+  externalId: string;
+  title: string;
+  department: string | null;
+  location: string;
+  isIsrael: boolean;
+  atsProvider: string;
+  applyUrl: string;
+  postedAt: string | null;
+}
+
+export interface CompanySyncReport {
+  companySlug: string;
+  companyName: string;
+  provider: string;
+  boardToken: string;
+  status: "ok" | "error";
+  fetchedCount: number;
+  israelCount: number;
+  discoveredFrom?: string;
+  error?: string;
+}
+
+const REQUEST_HEADERS = {
+  "User-Agent":
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+};
+
+async function fetchJsonWithTimeout(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = 9000
+) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        ...REQUEST_HEADERS,
+        Accept: "application/json",
+        ...(init?.headers ?? {}),
+      },
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} ${res.statusText}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchHtmlWithTimeout(url: string, timeoutMs = 10000): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        ...REQUEST_HEADERS,
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      },
+      redirect: "follow",
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} ${res.statusText}`);
+    }
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchGreenhouseJobs(boardToken: string): Promise<NormalizedJob[]> {
+  const data = await fetchJsonWithTimeout(
+    `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(boardToken)}/jobs`
+  );
+  const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
+  return jobs.map((j: Record<string, unknown>) => {
+    const locObj = j.location as { name?: string } | undefined;
+    const location = locObj?.name || "Unspecified";
+    const depts = Array.isArray(j.departments) ? j.departments : [];
+    const firstDept = (depts[0] as { name?: string } | undefined)?.name ?? null;
+    return {
+      externalId: String(j.id),
+      title: String(j.title || "Untitled Role"),
+      department: firstDept,
+      location,
+      isIsrael: isIsraelLocation(location),
+      atsProvider: "greenhouse",
+      applyUrl: String(
+        j.absolute_url || `https://boards.greenhouse.io/${boardToken}/jobs/${j.id}`
+      ),
+      postedAt: j.updated_at ? String(j.updated_at) : null,
+    };
+  });
+}
+
+export async function fetchLeverJobs(boardToken: string): Promise<NormalizedJob[]> {
+  const data = await fetchJsonWithTimeout(
+    `https://api.lever.co/v0/postings/${encodeURIComponent(boardToken)}?mode=json`
+  );
+  const jobs = Array.isArray(data) ? data : [];
+  return jobs.map((j: Record<string, unknown>) => {
+    const cats =
+      (j.categories as
+        | { location?: string; department?: string; team?: string }
+        | undefined) ?? {};
+    const location = cats.location || "Unspecified";
+    return {
+      externalId: String(j.id),
+      title: String(j.text || "Untitled Role"),
+      department: cats.department || cats.team || null,
+      location,
+      isIsrael: isIsraelLocation(location),
+      atsProvider: "lever",
+      applyUrl: String(
+        j.hostedUrl || `https://jobs.lever.co/${boardToken}/${j.id}`
+      ),
+      postedAt: j.createdAt ? new Date(Number(j.createdAt)).toISOString() : null,
+    };
+  });
+}
+
+export async function fetchAshbyJobs(boardToken: string): Promise<NormalizedJob[]> {
+  const data = await fetchJsonWithTimeout(
+    `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(boardToken)}`
+  );
+  const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
+  return jobs.map((j: Record<string, unknown>) => {
+    const location = String(j.location || "Unspecified");
+    return {
+      externalId: String(j.id),
+      title: String(j.title || "Untitled Role"),
+      department: j.department ? String(j.department) : null,
+      location,
+      isIsrael: isIsraelLocation(location),
+      atsProvider: "ashby",
+      applyUrl: String(
+        j.jobUrl || `https://jobs.ashbyhq.com/${boardToken}/${j.id}`
+      ),
+      postedAt: j.publishedAt ? String(j.publishedAt) : null,
+    };
+  });
+}
+
+export async function fetchComeetApiJobs(
+  uid: string,
+  token: string
+): Promise<NormalizedJob[]> {
+  const data = await fetchJsonWithTimeout(
+    `https://www.comeet.co/careers-api/2.0/company/${encodeURIComponent(
+      uid
+    )}/positions?token=${encodeURIComponent(token)}`
+  );
+  const jobs = Array.isArray(data) ? data : [];
+  return normalizeComeetArray(jobs);
+}
+
+function normalizeComeetArray(jobs: Record<string, unknown>[]): NormalizedJob[] {
+  return jobs.map((j) => {
+    const locObj = j.location as
+      | { name?: string; country?: string; city?: string }
+      | undefined;
+    const location =
+      locObj?.name ||
+      [locObj?.city, locObj?.country].filter(Boolean).join(", ") ||
+      "Israel";
+    return {
+      externalId: String(j.uid || j.id || j.name),
+      title: String(j.name || "Untitled Role"),
+      department: j.department ? String(j.department) : null,
+      location,
+      isIsrael: isIsraelLocation(location),
+      atsProvider: "comeet",
+      applyUrl: String(
+        j.url_active_page || j.url_comeet_hosted_page || "https://www.comeet.com"
+      ),
+      postedAt: j.time_updated ? String(j.time_updated) : null,
+    };
+  });
+}
+
+export async function fetchComeetHostedPage(url: string): Promise<{
+  jobs: NormalizedJob[];
+  uid?: string;
+  token?: string;
+}> {
+  const html = await fetchHtmlWithTimeout(url);
+
+  // 1) Try COMPANY_UID + TOKEN embedded in Comeet page JS
+  const uidMatch =
+    html.match(/company_uid['"]?\s*[:=]\s*['"]([A-Z0-9.]+)['"]/i) ||
+    html.match(/COMPANY_UID\s*=\s*['"]([A-Z0-9.]+)['"]/);
+  const tokenMatch =
+    html.match(/(?:company_)?token['"]?\s*[:=]\s*['"]([A-Z0-9]{10,})['"]/i) ||
+    html.match(/TOKEN\s*=\s*['"]([A-Z0-9]{10,})['"]/);
+
+  if (uidMatch?.[1] && tokenMatch?.[1]) {
+    try {
+      const apiJobs = await fetchComeetApiJobs(uidMatch[1], tokenMatch[1]);
+      if (apiJobs.length > 0) {
+        return { jobs: apiJobs, uid: uidMatch[1], token: tokenMatch[1] };
+      }
+    } catch {
+      // Fall through to inline JSON extraction
+    }
+  }
+
+  // 2) Try inline COMPANY_POSITIONS_DATA = [...] JSON in Comeet HTML
+  const posDataMatch = html.match(
+    /COMPANY_POSITIONS_DATA\s*=\s*(\[[\s\S]*?\]);/
+  );
+  if (posDataMatch?.[1]) {
+    try {
+      const parsed = JSON.parse(posDataMatch[1]);
+      if (Array.isArray(parsed)) {
+        return {
+          jobs: normalizeComeetArray(parsed),
+          uid: uidMatch?.[1],
+          token: tokenMatch?.[1],
+        };
+      }
+    } catch {
+      // Continue
+    }
+  }
+
+  // 3) Fallback parse links on Comeet page
+  const $ = cheerio.load(html);
+  const jobs: NormalizedJob[] = [];
+  $("a[href*='/jobs/']").each((idx, el) => {
+    const href = $(el).attr("href") || "";
+    const text = $(el).text().replace(/\s+/g, " ").trim();
+    if (text.length < 4 || text.length > 120) return;
+    if (/^(jobs|careers|back|all|apply)$/i.test(text)) return;
+    const abs = new URL(href, url).toString();
+    jobs.push({
+      externalId: `comeet-link-${idx}-${abs.slice(-24)}`,
+      title: text,
+      department: null,
+      location: "Israel / Global",
+      isIsrael: true,
+      atsProvider: "comeet",
+      applyUrl: abs,
+      postedAt: null,
+    });
+  });
+
+  return { jobs, uid: uidMatch?.[1], token: tokenMatch?.[1] };
+}
+
+export async function fetchWorkableJobs(slug: string): Promise<NormalizedJob[]> {
+  const data = await fetchJsonWithTimeout(
+    `https://apply.workable.com/api/v3/accounts/${encodeURIComponent(slug)}/jobs`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: "", location: [], department: [], worktype: [] }),
+    }
+  );
+  const results = Array.isArray(data?.results) ? data.results : [];
+  return results.map((j: Record<string, unknown>) => {
+    const loc = (j.location as { city?: string; country?: string } | undefined) ?? {};
+    const location =
+      [loc.city, loc.country].filter(Boolean).join(", ") || "Unspecified";
+    return {
+      externalId: String(j.shortcode || j.id),
+      title: String(j.title || "Untitled Role"),
+      department: Array.isArray(j.department)
+        ? String(j.department[0] || "")
+        : j.department
+        ? String(j.department)
+        : null,
+      location,
+      isIsrael: isIsraelLocation(location),
+      atsProvider: "workable",
+      applyUrl: `https://apply.workable.com/${slug}/j/${j.shortcode}/`,
+      postedAt: j.published ? String(j.published) : null,
+    };
+  });
+}
+
+export async function fetchSmartRecruitersJobs(slug: string): Promise<NormalizedJob[]> {
+  const data = await fetchJsonWithTimeout(
+    `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(
+      slug
+    )}/postings`
+  );
+  const content = Array.isArray(data?.content) ? data.content : [];
+  return content.map((j: Record<string, unknown>) => {
+    const loc =
+      (j.location as { city?: string; country?: string } | undefined) ?? {};
+    const dept = (j.department as { label?: string } | undefined)?.label ?? null;
+    const location =
+      [loc.city, loc.country].filter(Boolean).join(", ") || "Unspecified";
+    return {
+      externalId: String(j.id),
+      title: String(j.name || "Untitled Role"),
+      department: dept,
+      location,
+      isIsrael: isIsraelLocation(location),
+      atsProvider: "smartrecruiters",
+      applyUrl: `https://jobs.smartrecruiters.com/${slug}/${j.id}`,
+      postedAt: j.releasedDate ? String(j.releasedDate) : null,
+    };
+  });
+}
+
+export interface DiscoveredCareerResult {
+  provider: string;
+  boardToken: string;
+  comeetUid?: string;
+  comeetToken?: string;
+  jobs: NormalizedJob[];
+  sourceUrl: string;
+}
+
+const SKIP_NAV_TITLES = new Set([
+  "careers",
+  "jobs",
+  "open positions",
+  "open roles",
+  "view all",
+  "learn more",
+  "apply now",
+  "apply",
+  "about",
+  "about us",
+  "contact",
+  "contact us",
+  "privacy",
+  "privacy policy",
+  "terms",
+  "home",
+  "blog",
+  "login",
+  "sign in",
+]);
+
+// Link texts that are buttons, not job titles ("View position", "More info", "Details →", "0 Positions", ...)
+export const GENERIC_JOB_TITLE =
+  /^(view|see|read|learn|apply|more|show|explore|send|details|find out|click|go to|check)\b|^open\s+(positions?|roles?|jobs?)\b|\bpositions?$|^\d+\s+(open\s+)?(positions?|roles?|jobs?)$|^(details|info|more info|apply now|view role|view job)\W*$|→|שלחו|לפרטים|הגש/i;
+
+/** Title from a job URL: /careers/senior-data-analyst-123 -> "Senior Data Analyst". */
+function titleFromUrl(url: string): string | null {
+  try {
+    const seg = decodeURIComponent(new URL(url).pathname.split("/").filter(Boolean).pop() || "");
+    const words = seg.replace(/\.[a-z]+$/i, "").replace(/[-_]+/g, " ").replace(/\b[0-9a-f]{6,}\b|\b\d+\b/gi, "").trim().split(/\s+/).filter(Boolean);
+    if (words.length < 2 || words.some((w) => w.length > 25)) return null;
+    const t = words.map((w) => (w.length <= 3 && /^(qa|ui|ux|ai|bi|hr|it|vp|r&d)$/i.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1))).join(" ");
+    return GENERIC_JOB_TITLE.test(t) ? null : t;
+  } catch {
+    return null;
+  }
+}
+
+function extractJsonLdAndHtmlJobs(html: string, baseUrl: string): NormalizedJob[] {
+  const $ = cheerio.load(html);
+  const jobs: NormalizedJob[] = [];
+  const seenUrls = new Set<string>();
+
+  // 1) Schema.org JobPosting JSON-LD
+  $('script[type="application/ld+json"]').each((_, el) => {
+    const raw = $(el).html();
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      const items = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.["@graph"])
+        ? parsed["@graph"]
+        : [parsed];
+      for (const item of items) {
+        if (item?.["@type"] !== "JobPosting" || !item.title) continue;
+        const loc =
+          item.jobLocation?.address?.addressLocality ||
+          item.jobLocation?.address?.addressCountry ||
+          "Israel";
+        const url = String(item.url || baseUrl);
+        if (seenUrls.has(url)) continue;
+        seenUrls.add(url);
+        jobs.push({
+          externalId: `jsonld-${Buffer.from(url).toString("base64").slice(0, 20)}`,
+          title: String(item.title),
+          department: item.occupationalCategory
+            ? String(item.occupationalCategory)
+            : null,
+          location: String(loc),
+          isIsrael: isIsraelLocation(String(loc)),
+          atsProvider: "web",
+          applyUrl: url,
+          postedAt: item.datePosted ? String(item.datePosted) : null,
+        });
+      }
+    } catch {
+      // Ignore invalid JSON-LD
+    }
+  });
+
+  if (jobs.length > 0) return jobs;
+
+  // 2) Heuristic job link extraction from custom career pages
+  $("a[href]").each((idx, el) => {
+    const href = $(el).attr("href") || "";
+    if (!href || href.startsWith("#") || href.startsWith("mailto:")) return;
+    let absUrl = "";
+    try {
+      absUrl = new URL(href, baseUrl).toString();
+    } catch {
+      return;
+    }
+    const lowerUrl = absUrl.toLowerCase();
+    const looksLikeJobLink =
+      /(\/jobs\/|\/job\/|\/positions\/|\/position\/|\/openings\/|\/role\/|\/careers\/.+|gh_jid=|lever\.co|ashbyhq\.com|comeet\.com\/jobs|workable\.com\/j\/)/.test(
+        lowerUrl
+      );
+    if (!looksLikeJobLink) return;
+    if (absUrl === baseUrl || absUrl === `${baseUrl}/`) return;
+
+    let rawText = $(el).text().replace(/\s+/g, " ").trim();
+    if (SKIP_NAV_TITLES.has(rawText.toLowerCase())) return;
+    if (!rawText || GENERIC_JOB_TITLE.test(rawText)) {
+      // A button inside a job card: take the card's heading, else the URL slug.
+      let heading = "";
+      let node = $(el).parent();
+      for (let depth = 0; depth < 3 && node.length && !heading; depth++) {
+        // Only a card: a container holding this one job link, not a whole list or page
+        if (node.find("a[href]").length > 2) break;
+        heading = node.find("h1,h2,h3,h4,h5,[class*='title'],[class*='Title'],[class*='name']").first().text().replace(/\s+/g, " ").trim();
+        node = node.parent();
+      }
+      rawText = heading && !GENERIC_JOB_TITLE.test(heading) && heading.length <= 120 ? heading : titleFromUrl(absUrl) || "";
+    }
+    if (rawText.length < 5 || rawText.length > 120) return;
+    if (seenUrls.has(absUrl)) return;
+    seenUrls.add(absUrl);
+
+    const parentText = $(el).parent().text().replace(/\s+/g, " ").trim();
+    const location = isIsraelLocation(parentText)
+      ? "Tel Aviv, Israel"
+      : "Israel / Remote";
+
+    jobs.push({
+      externalId: `web-${idx}-${Buffer.from(absUrl).toString("base64").slice(0, 18)}`,
+      title: rawText,
+      department: null,
+      location,
+      isIsrael: isIsraelLocation(parentText) || isIsraelLocation(rawText),
+      atsProvider: "web",
+      applyUrl: absUrl,
+      postedAt: null,
+    });
+  });
+
+  return jobs;
+}
+
+export async function discoverAndScanCareerPage(
+  candidateUrls: string[],
+  knownHint?: string | null
+): Promise<DiscoveredCareerResult | null> {
+  // If a Comeet hosted URL was explicitly stored as hint, scan it directly first
+  if (knownHint && knownHint.includes("comeet.com/jobs/")) {
+    try {
+      const comeetRes = await fetchComeetHostedPage(knownHint);
+      if (comeetRes.jobs.length > 0) {
+        return {
+          provider: "comeet",
+          boardToken: knownHint,
+          comeetUid: comeetRes.uid,
+          comeetToken: comeetRes.token,
+          jobs: comeetRes.jobs,
+          sourceUrl: knownHint,
+        };
+      }
+    } catch {
+      // Fall through to scanning candidateUrls
+    }
+  }
+
+  for (const url of candidateUrls) {
+    if (!url) continue;
+    let html = "";
+    try {
+      html = await fetchHtmlWithTimeout(url);
+    } catch {
+      continue;
+    }
+
+    // 1. Detect Greenhouse embed or link
+    const ghMatch =
+      html.match(/(?:job-boards|boards)\.greenhouse\.io\/(?:embed\/job_board\/js\?for=)?([a-z0-9_-]+)/i) ||
+      html.match(/boards-api\.greenhouse\.io\/v1\/boards\/([a-z0-9_-]+)/i);
+    if (ghMatch?.[1] && !["embed", "v1", "assets"].includes(ghMatch[1].toLowerCase())) {
+      try {
+        const jobs = await fetchGreenhouseJobs(ghMatch[1]);
+        if (jobs.length > 0) {
+          return {
+            provider: "greenhouse",
+            boardToken: ghMatch[1],
+            jobs,
+            sourceUrl: url,
+          };
+        }
+      } catch {
+        // Continue checking other ATS patterns
+      }
+    }
+
+    // 2. Detect Ashby embed or link
+    const ashbyMatch =
+      html.match(/jobs\.ashbyhq\.com\/([a-z0-9_-]+)/i) ||
+      html.match(/ashbyhq\.com\/posting-api\/job-board\/([a-z0-9_-]+)/i);
+    if (ashbyMatch?.[1]) {
+      try {
+        const jobs = await fetchAshbyJobs(ashbyMatch[1]);
+        if (jobs.length > 0) {
+          return {
+            provider: "ashby",
+            boardToken: ashbyMatch[1],
+            jobs,
+            sourceUrl: url,
+          };
+        }
+      } catch {
+        // Continue
+      }
+    }
+
+    // 3. Detect Lever embed or link
+    const leverMatch =
+      html.match(/jobs\.lever\.co\/([a-z0-9_-]+)/i) ||
+      html.match(/api\.lever\.co\/v0\/postings\/([a-z0-9_-]+)/i);
+    if (leverMatch?.[1]) {
+      try {
+        const jobs = await fetchLeverJobs(leverMatch[1]);
+        if (jobs.length > 0) {
+          return {
+            provider: "lever",
+            boardToken: leverMatch[1],
+            jobs,
+            sourceUrl: url,
+          };
+        }
+      } catch {
+        // Continue
+      }
+    }
+
+    // 4. Detect Comeet API credentials or hosted Comeet URL inside career page
+    const comeetApiMatch = html.match(
+      /comeet\.co\/careers-api\/2\.0\/company\/([A-Z0-9.]+)\/positions\?token=([A-Z0-9]+)/i
+    );
+    if (comeetApiMatch?.[1] && comeetApiMatch?.[2]) {
+      try {
+        const jobs = await fetchComeetApiJobs(comeetApiMatch[1], comeetApiMatch[2]);
+        if (jobs.length > 0) {
+          return {
+            provider: "comeet",
+            boardToken: comeetApiMatch[1],
+            comeetUid: comeetApiMatch[1],
+            comeetToken: comeetApiMatch[2],
+            jobs,
+            sourceUrl: url,
+          };
+        }
+      } catch {
+        // Continue
+      }
+    }
+
+    const comeetUidMatch = html.match(
+      /(?:comeet[^"']{0,60}(?:uid|company_uid)|data-comeet-uid)['":=\s]+['"]([A-Z0-9.]{4,})['"]/i
+    );
+    const comeetTokenMatch = html.match(
+      /(?:comeet[^"']{0,60}token|data-comeet-token)['":=\s]+['"]([A-Z0-9]{10,})['"]/i
+    );
+    if (comeetUidMatch?.[1] && comeetTokenMatch?.[1]) {
+      try {
+        const jobs = await fetchComeetApiJobs(
+          comeetUidMatch[1],
+          comeetTokenMatch[1]
+        );
+        if (jobs.length > 0) {
+          return {
+            provider: "comeet",
+            boardToken: comeetUidMatch[1],
+            comeetUid: comeetUidMatch[1],
+            comeetToken: comeetTokenMatch[1],
+            jobs,
+            sourceUrl: url,
+          };
+        }
+      } catch {
+        // Continue
+      }
+    }
+
+    const comeetHostedMatch = html.match(
+      /https?:\/\/(?:www\.)?comeet\.com\/jobs\/[a-z0-9_-]+\/[a-z0-9_-]+/i
+    );
+    if (comeetHostedMatch?.[0]) {
+      try {
+        const comeetRes = await fetchComeetHostedPage(comeetHostedMatch[0]);
+        if (comeetRes.jobs.length > 0) {
+          return {
+            provider: "comeet",
+            boardToken: comeetHostedMatch[0],
+            comeetUid: comeetRes.uid,
+            comeetToken: comeetRes.token,
+            jobs: comeetRes.jobs,
+            sourceUrl: comeetHostedMatch[0],
+          };
+        }
+      } catch {
+        // Continue
+      }
+    }
+
+    // 5. Detect Workable or SmartRecruiters
+    const workableMatch = html.match(/apply\.workable\.com\/([a-z0-9_-]+)/i);
+    if (workableMatch?.[1] && workableMatch[1] !== "j") {
+      try {
+        const jobs = await fetchWorkableJobs(workableMatch[1]);
+        if (jobs.length > 0) {
+          return {
+            provider: "workable",
+            boardToken: workableMatch[1],
+            jobs,
+            sourceUrl: url,
+          };
+        }
+      } catch {
+        // Continue
+      }
+    }
+
+    const srMatch = html.match(/jobs\.smartrecruiters\.com\/([A-Za-z0-9_-]+)/i);
+    if (srMatch?.[1]) {
+      try {
+        const jobs = await fetchSmartRecruitersJobs(srMatch[1]);
+        if (jobs.length > 0) {
+          return {
+            provider: "smartrecruiters",
+            boardToken: srMatch[1],
+            jobs,
+            sourceUrl: url,
+          };
+        }
+      } catch {
+        // Continue
+      }
+    }
+
+    // 6. Fallback JSON-LD / HTML job link extraction directly from career page
+    const webJobs = extractJsonLdAndHtmlJobs(html, url);
+    if (webJobs.length > 0) {
+      return {
+        provider: "web",
+        boardToken: url,
+        jobs: webJobs,
+        sourceUrl: url,
+      };
+    }
+  }
+
+  return null;
+}
+
+export async function syncCompanyJobs(
+  companySlug: string
+): Promise<CompanySyncReport> {
+  await ensureSeeded();
+  const [company] = await db
+    .select()
+    .from(companies)
+    .where(eq(companies.slug, companySlug));
+
+  if (!company) {
+    throw new Error(`Company '${companySlug}' not found`);
+  }
+
+  let provider = (company.atsProvider || "").toLowerCase();
+  let boardToken = company.atsBoardToken || "";
+  let jobs: NormalizedJob[] = [];
+  let discoveredFrom: string | undefined;
+
+  try {
+    // Stage 1: Try configured direct ATS API first
+    if (provider && boardToken) {
+      try {
+        if (provider === "greenhouse") {
+          jobs = await fetchGreenhouseJobs(boardToken);
+        } else if (provider === "lever") {
+          jobs = await fetchLeverJobs(boardToken);
+        } else if (provider === "ashby") {
+          jobs = await fetchAshbyJobs(boardToken);
+        } else if (provider === "comeet") {
+          if (company.atsComeetUid && company.atsComeetToken) {
+            jobs = await fetchComeetApiJobs(
+              company.atsComeetUid,
+              company.atsComeetToken
+            );
+          } else if (boardToken.includes("comeet.com/jobs/")) {
+            const res = await fetchComeetHostedPage(boardToken);
+            jobs = res.jobs;
+          }
+        } else if (provider === "workable") {
+          jobs = await fetchWorkableJobs(boardToken);
+        } else if (provider === "smartrecruiters") {
+          jobs = await fetchSmartRecruitersJobs(boardToken);
+        }
+      } catch {
+        jobs = [];
+      }
+    }
+
+    // Stage 2: Scan company careersUrl (and fallback /careers, /jobs) if no jobs yet
+    if (jobs.length === 0) {
+      const base = company.website.replace(/\/$/, "");
+      const candidateUrls = Array.from(
+        new Set(
+          [
+            company.careersUrl,
+            `${base}/careers`,
+            `${base}/jobs`,
+            base,
+          ].filter((u): u is string => Boolean(u))
+        )
+      );
+
+      const discovered = await discoverAndScanCareerPage(
+        candidateUrls,
+        company.atsBoardToken
+      );
+
+      if (discovered) {
+        provider = discovered.provider;
+        boardToken = discovered.boardToken;
+        jobs = discovered.jobs;
+        discoveredFrom = discovered.sourceUrl;
+
+        // Persist newly discovered ATS provider/token back to SQLite
+        await db
+          .update(companies)
+          .set({
+            atsProvider: discovered.provider,
+            atsBoardToken: discovered.boardToken,
+            atsComeetUid: discovered.comeetUid ?? company.atsComeetUid,
+            atsComeetToken: discovered.comeetToken ?? company.atsComeetToken,
+            updatedAt: new Date().toISOString(),
+          })
+          .where(eq(companies.id, company.id));
+      }
+    }
+
+    if (jobs.length === 0 && !provider) {
+      return {
+        companySlug: company.slug,
+        companyName: company.name,
+        provider: "web",
+        boardToken: company.careersUrl || company.website,
+        status: "ok",
+        fetchedCount: 0,
+        israelCount: 0,
+      };
+    }
+
+    const now = new Date().toISOString();
+
+    if (jobs.length > 0) {
+      await db
+        .delete(jobPostings)
+        .where(eq(jobPostings.companyId, company.id));
+
+      const seen = new Set<string>();
+      const uniqueJobs = jobs.filter((j) => {
+        if (seen.has(j.externalId)) return false;
+        seen.add(j.externalId);
+        return true;
+      });
+
+      for (const j of uniqueJobs) {
+        await db.insert(jobPostings).values({
+          companyId: company.id,
+          externalId: j.externalId,
+          title: j.title,
+          department: j.department,
+          location: j.location,
+          isIsrael: j.isIsrael ? 1 : 0,
+          atsProvider: j.atsProvider,
+          applyUrl: j.applyUrl,
+          postedAt: j.postedAt,
+          syncedAt: now,
+        });
+      }
+
+      const israelCount = uniqueJobs.filter((j) => j.isIsrael).length;
+
+      return {
+        companySlug: company.slug,
+        companyName: company.name,
+        provider: provider || "web",
+        boardToken: boardToken || company.careersUrl || company.website,
+        status: "ok",
+        fetchedCount: uniqueJobs.length,
+        israelCount,
+        discoveredFrom,
+      };
+    }
+
+    return {
+      companySlug: company.slug,
+      companyName: company.name,
+      provider: provider || "web",
+      boardToken: boardToken || company.careersUrl || company.website,
+      status: "ok",
+      fetchedCount: 0,
+      israelCount: 0,
+    };
+  } catch (err) {
+    return {
+      companySlug: company.slug,
+      companyName: company.name,
+      provider: provider || "web",
+      boardToken: boardToken || company.careersUrl || company.website,
+      status: "error",
+      fetchedCount: 0,
+      israelCount: 0,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function syncAllCompanyJobs() {
+  await ensureSeeded();
+  const allCompanies = await db.select().from(companies);
+  const targets = allCompanies.filter((c) =>
+    Boolean(c.atsProvider || c.atsBoardToken || c.careersUrl || c.website)
+  );
+
+  // Run in batches of 5 to avoid overwhelming outbound connections
+  const reports: CompanySyncReport[] = [];
+  const batchSize = 5;
+  for (let i = 0; i < targets.length; i += batchSize) {
+    const batch = targets.slice(i, i + batchSize);
+    const batchReports = await Promise.all(
+      batch.map((c) => syncCompanyJobs(c.slug))
+    );
+    reports.push(...batchReports);
+  }
+
+  const succeeded = reports.filter((r) => r.status === "ok");
+  const totalJobs = succeeded.reduce((s, r) => s + r.fetchedCount, 0);
+  const status =
+    succeeded.length === reports.length
+      ? "success"
+      : succeeded.length > 0
+      ? "partial"
+      : "error";
+
+  await db.insert(syncLogs).values({
+    syncType: "ats_jobs",
+    status,
+    itemsProcessed: totalJobs,
+    message: `Auto-scanned ${succeeded.length}/${reports.length} company career boards (${totalJobs} open jobs).`,
+    createdAt: new Date().toISOString(),
+  });
+
+  return {
+    status,
+    totalBoards: reports.length,
+    succeededBoards: succeeded.length,
+    totalJobs,
+    reports,
+  };
+}

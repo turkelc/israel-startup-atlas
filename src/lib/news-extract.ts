@@ -1,0 +1,151 @@
+/**
+ * News signals -> structured deal events, automatically.
+ *
+ * Headlines collected by news-sync.ts are sent to Gemini in batches with a strict
+ * response schema. Each real, completed Israeli deal becomes a DealEvent with the
+ * article as its source and goes through ingestEvent(), which creates the company
+ * if it is new. Signals are re-labelled with Gemini's verdict, replacing the old
+ * keyword classifier's guesses.
+ */
+import { eq, isNull } from "drizzle-orm";
+import { db } from "@/db";
+import { newsSignals, companies, syncLogs } from "@/db/schema";
+import { geminiJson, hasGemini } from "./gemini";
+import { ingestEvent, type DealEvent } from "./ingest";
+
+const SECTORS = [
+  "Cybersecurity", "AI & ML", "Cloud & Infra", "FinTech", "Defense & Autonomy", "HealthTech & Bio",
+  "Web3 & Crypto", "Quantum & DeepTech", "SaaS & Productivity", "AdTech & MarTech", "Climate & Energy", "Other",
+];
+
+// Cheap pre-filter so obviously unrelated headlines never cost a model call.
+const DEAL_HINT = /\b(raise[sd]?|funding|series [a-h]|seed|pre-seed|valuation|valued|unicorn|acquir\w*|buys|bought|merger|takeover|investment)\b|גיוס|רכישה|נרכש/i;
+
+interface Extracted {
+  i: number;
+  is_deal: boolean;
+  kind: "funding" | "acquisition";
+  company: string;
+  acquirer?: string | null;
+  amount_musd?: number | null;
+  round?: string | null;
+  valuation_musd?: number | null;
+  total_raised_musd?: number | null;
+  lead_investors?: string[];
+  investors?: string[];
+  description?: string;
+  sector?: string;
+}
+
+const SCHEMA = {
+  type: "ARRAY",
+  items: {
+    type: "OBJECT",
+    properties: {
+      i: { type: "INTEGER" },
+      is_deal: { type: "BOOLEAN" },
+      kind: { type: "STRING", enum: ["funding", "acquisition"] },
+      company: { type: "STRING" },
+      acquirer: { type: "STRING", nullable: true },
+      amount_musd: { type: "NUMBER", nullable: true },
+      round: { type: "STRING", nullable: true },
+      valuation_musd: { type: "NUMBER", nullable: true },
+      total_raised_musd: { type: "NUMBER", nullable: true },
+      lead_investors: { type: "ARRAY", items: { type: "STRING" } },
+      investors: { type: "ARRAY", items: { type: "STRING" } },
+      description: { type: "STRING" },
+      sector: { type: "STRING", enum: SECTORS },
+    },
+    required: ["i", "is_deal", "kind", "company"],
+  },
+};
+
+const PROMPT = (list: string) => `You turn news headlines into startup deal records for a database of Israeli tech.
+Return one object per headline that reports a COMPLETED funding round or acquisition where the startup or acquired company is Israeli or Israeli-founded.
+Set is_deal=false (or omit) for: fund launches by VCs, grants, government programs, rumours or "in talks", IPO plans, layoffs, product news, market reports, opinion.
+"company" is the startup that raised money or was acquired, never the investor or buyer.
+Amounts, valuations and totals are in millions of USD as numbers (1.2 billion -> 1200); null if the headline does not state them. Do not guess.
+"round": Pre-Seed, Seed, Series A..H, Growth, Extension, or null. Put lead investors in lead_investors and the rest in investors.
+"description": what the company does, under 12 words. "i" is the headline index.
+
+Headlines:
+${list}`;
+
+const M = (x?: number | null) => (typeof x === "number" && x > 0 ? Math.round(x * 1_000_000) : null);
+
+export async function extractPendingSignals(limit = 60) {
+  if (!hasGemini()) return { status: "skipped", reason: "GEMINI_API_KEY not set", events: 0 };
+  const pending = (await db.select().from(newsSignals).where(isNull(newsSignals.extractedAt))).slice(0, limit);
+  const now = new Date().toISOString();
+
+  // Headlines with no deal words are closed without a model call.
+  const candidates = [];
+  for (const s of pending) {
+    if (DEAL_HINT.test(`${s.title} ${s.summary ?? ""}`)) candidates.push(s);
+    else await db.update(newsSignals).set({ extractedAt: now, signalType: "Ecosystem" }).where(eq(newsSignals.id, s.id));
+  }
+
+  let events = 0, created = 0, errors = 0;
+  for (let i = 0; i < candidates.length; i += 15) {
+    const batch = candidates.slice(i, i + 15);
+    let out: Extracted[];
+    try {
+      out = await geminiJson<Extracted[]>(
+        PROMPT(batch.map((s, k) => `${k}. [${s.publishedAt.slice(0, 10)}] ${s.title}${s.summary ? ` — ${s.summary.slice(0, 200)}` : ""}`).join("\n")),
+        SCHEMA
+      );
+    } catch {
+      errors++;
+      continue; // stays pending, retried next run
+    }
+    const byIndex = new Map(out.filter((d) => d.is_deal && d.company).map((d) => [d.i, d]));
+    for (let k = 0; k < batch.length; k++) {
+      const s = batch[k];
+      const d = byIndex.get(k);
+      let matched: number | null = s.matchedCompanyId;
+      if (d) {
+        const ev: DealEvent = {
+          kind: d.kind,
+          companyName: d.company,
+          tagline: d.description ?? null,
+          sector: d.sector ?? null,
+          announcedDate: s.publishedAt.slice(0, 10),
+          roundType: d.round ?? null,
+          amountUsd: M(d.amount_musd),
+          postMoneyValuationUsd: M(d.valuation_musd),
+          reportedTotalUsd: M(d.total_raised_musd),
+          leadInvestors: d.lead_investors ?? [],
+          otherInvestors: (d.investors ?? []).filter((n) => !(d.lead_investors ?? []).includes(n)),
+          acquirerName: d.acquirer ?? null,
+          summary: s.title,
+          sourceUrl: s.url,
+        };
+        const r = await ingestEvent(ev);
+        if (r.status !== "skipped") {
+          events++;
+          if (r.companyCreated) created++;
+          const [c] = await db.select().from(companies).where(eq(companies.slug, r.companySlug));
+          matched = c?.id ?? matched;
+        }
+      }
+      await db
+        .update(newsSignals)
+        .set({
+          extractedAt: now,
+          signalType: d ? (d.kind === "acquisition" ? "Acquisition" : "Funding") : "Ecosystem",
+          matchedCompanyId: matched,
+          detectedAmountUsd: d ? M(d.amount_musd) : null,
+        })
+        .where(eq(newsSignals.id, s.id));
+    }
+  }
+
+  await db.insert(syncLogs).values({
+    syncType: "deal_extraction",
+    status: errors ? "partial" : "success",
+    itemsProcessed: events,
+    message: `Extracted ${events} deal events from ${candidates.length} candidate headlines (${created} new companies).`,
+    createdAt: now,
+  });
+  return { status: "success", events, created, candidates: candidates.length };
+}

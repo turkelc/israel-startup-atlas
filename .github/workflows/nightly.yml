@@ -1,0 +1,25 @@
+name: Nightly update
+
+on:
+  schedule:
+    - cron: "17 1 * * *" # every night at 01:17 UTC (03:17 in Israel)
+  workflow_dispatch: {} # "Run workflow" button in the Actions tab
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run nightly
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-3.5-flash-lite
+          DISABLE_AUTO_SYNC: "1"

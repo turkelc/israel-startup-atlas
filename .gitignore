@@ -1,0 +1,12 @@
+node_modules/
+.next/
+data/*.db
+data/*.db-wal
+data/*.db-shm
+.env
+.env.local
+
+data/*.csv
+design-handoff/
+_legacy/
+tsconfig.tsbuildinfo

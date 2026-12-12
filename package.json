@@ -1,0 +1,43 @@
+{
+  "name": "il-tech-finder",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "rm -rf .next && next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "db:seed": "tsx src/db/seed.ts",
+    "enrich": "tsx scripts/enrich-all.ts",
+    "portfolios": "tsx scripts/crawl-portfolios.ts",
+    "refresh": "tsx scripts/refresh.ts",
+    "verify": "tsx scripts/verify-rounds.ts",
+    "cleanup": "tsx scripts/cleanup.ts",
+    "nightly": "tsx scripts/nightly.ts"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.8.1",
+    "cheerio": "^1.0.0",
+    "drizzle-orm": "^0.41.0",
+    "fast-xml-parser": "^4.5.3",
+    "lucide-react": "^0.475.0",
+    "next": "^15.3.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "@libsql/client": "^0.15.4"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^20.17.19",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.3",
+    "autoprefixer": "^10.4.20",
+    "drizzle-kit": "^0.30.6",
+    "eslint": "^9.20.0",
+    "eslint-config-next": "^15.3.0",
+    "postcss": "^8.5.1",
+    "tailwindcss": "^3.4.17",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,72 @@
+<p align="center">
+  <img src="public/brand/logo-horizontal.png" alt="Israel Startup Atlas" width="420" />
+</p>
+
+<p align="center">
+  A free, sourced map of the Israeli startup ecosystem: companies, funding rounds, acquisitions, investors and open jobs, updated daily.
+</p>
+
+---
+
+## Why
+
+Startup Nation Central closed its Finder database in September 2026, leaving no free place to follow who is raising, who is investing and who is hiring in Israeli tech. Israel Startup Atlas fills that gap, built around one rule: **every data point is linked to a source**. If a round, an investor or a website cannot be confirmed, it is marked as unverified or left out.
+
+## What's inside
+
+| Page | What it shows |
+|---|---|
+| **Overview** | 2026 at a glance: capital raised, rounds, exits; monthly funding chart that can be grouped by sector, round type or round size, and clicked to filter the rounds below |
+| **Companies** | Searchable directory with sector, total funding, last round and open jobs |
+| **Company profile** | Funding history with investors and source links, acquisition, verified website, open positions |
+| **Funding & Exits** | Every 2026 round and acquisition, filterable |
+| **Investors** | Israeli VC funds with their portfolios and the rounds they joined |
+| **Open Jobs** | Positions read directly from company career pages |
+
+## How the data is built
+
+```
+News (CTech, Globes, Google News)  ──► Gemini extraction ──► events (round / acquisition + source URL)
+                                                                  │
+Fund websites ──► portfolio crawler ──────────────────────────────┼──► company resolver ──► company pages
+                                                                  │
+Career pages ──► ATS detection (Greenhouse, Lever, Ashby, …) ─────┘
+```
+
+**Event-first model.** No hand-maintained company list: every fact enters as an event with its source, and companies are created and updated from events (`src/lib/ingest.ts`). Total funding, valuation and last round are derived from events, never typed in.
+
+**Verification**
+
+- **Rounds**: kept only if the source article names the company and states the amount and date; a second, independent article is searched for and the number of sources is stored (`src/lib/round-verify.ts`)
+- **Investors**: listed only when the article names them word for word
+- **Funding history**: earlier rounds of each company are searched with Gemini + Google Search and confirmed in their own articles before they count toward total funding (`src/lib/funding-history.ts`)
+- **Websites**: must match the company name and show independent signals (Israeli address, phone, office, matching description); unconfirmed sites are flagged and re-checked weekly (`src/lib/enrich.ts`)
+- **Data QA**: duplicate rounds and companies are merged, scraped non-company entries hidden, names normalized (`scripts/cleanup.ts`)
+
+**Daily update.** A GitHub Action (`.github/workflows/nightly.yml`) pulls new deals from the news, adds new companies, verifies pending rounds, fills funding history, fixes websites and logos, and refreshes jobs.
+
+## Tech stack
+
+Next.js 15 (App Router) · React 19 · TypeScript · Tailwind CSS · Drizzle ORM · SQLite locally / Turso (libSQL) in production · Gemini API with Google Search grounding · GitHub Actions · Vercel
+
+## Run locally
+
+```bash
+npm install
+cp .env.example .env.local      # add a GEMINI_API_KEY to enable extraction and verification
+npm run dev                     # http://localhost:3000
+```
+
+| Command | What it does |
+|---|---|
+| `npm run refresh` | Full refresh: websites, funding history, investor verification |
+| `npm run cleanup` | Data QA pass with a backup and a CSV report of every change |
+| `npm run nightly` | The daily update, as run by GitHub Actions |
+| `npm run portfolios` | Crawl Israeli VC portfolios |
+
+## Author
+
+Built by **Cem Turkel**, data and marketing analyst in Tel Aviv.
+[LinkedIn](https://www.linkedin.com/in/cemturkel) · [GitHub](https://github.com/turkelc)
+
+Not affiliated with Startup Nation Central or any fund listed.

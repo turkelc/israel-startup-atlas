@@ -1,0 +1,231 @@
+import { XMLParser } from "fast-xml-parser";
+import { db } from "@/db";
+import { companies, newsSignals, syncLogs } from "@/db/schema";
+import { ensureSeeded } from "@/db/seed";
+import { parseUsdFromText } from "./format";
+
+interface FeedConfig {
+  name: string;
+  url: string;
+}
+
+const FEEDS: FeedConfig[] = [
+  {
+    name: "Google News (IL Funding & Exits)",
+    url: "https://news.google.com/rss/search?q=Israel+startup+funding+OR+acquisition+OR+valuation+when:30d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
+    name: "CTech by Calcalist (Search RSS)",
+    url: "https://news.google.com/rss/search?q=site:calcalistech.com+raises+OR+funding+OR+acquired+when:45d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
+    name: "Times of Israel Tech (Search RSS)",
+    url: "https://news.google.com/rss/search?q=site:timesofisrael.com+%22Israeli+startup%22+OR+%22Tel+Aviv%22+raises+OR+acquired+when:45d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
+    name: "Google News (Israeli startup raises)",
+    url: "https://news.google.com/rss/search?q=%22Israeli+startup%22+raises+when:14d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
+    name: "Google News (acquires Israeli)",
+    url: "https://news.google.com/rss/search?q=acquires+Israeli+startup+OR+company+when:14d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
+    name: "Google News (Israeli Seed / Series)",
+    url: "https://news.google.com/rss/search?q=Israeli+%22Series+A%22+OR+%22Series+B%22+OR+%22Seed+round%22+when:14d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
+    name: "Globes Tech RSS",
+    url: "https://www.globes.co.il/webservice/rss/rssfeeder.asmx/FeederNode?iID=594",
+  },
+];
+
+function stripHtml(input: string): string {
+  return input
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function classifySignal(title: string, summary: string): string {
+  const combined = `${title} ${summary}`.toLowerCase();
+  if (
+    /\b(acquir|acquisition|buys|bought|merger|exit|deal to buy)\b/.test(combined) ||
+    combined.includes("רכישה") ||
+    combined.includes("נרכשת")
+  ) {
+    return "Acquisition";
+  }
+  if (/\b(ipo|nasdaq|nyse|spac|public offering|goes public)\b/.test(combined)) {
+    return "IPO / Public";
+  }
+  if (
+    /\b(raises|raised|funding|series [a-g]|seed round|valuation|unicorn|investment|secures \$)\b/.test(
+      combined
+    ) ||
+    combined.includes("גיוס") ||
+    combined.includes("מגייסת")
+  ) {
+    return "Funding";
+  }
+  if (/\b(ai|llm|agent|model|cyber|chip|quantum)\b/.test(combined)) {
+    return "Product / AI";
+  }
+  return "Ecosystem";
+}
+
+function normalizeDate(raw: unknown): string {
+  if (!raw) return new Date().toISOString();
+  const d = new Date(String(raw));
+  if (Number.isNaN(d.getTime())) return new Date().toISOString();
+  return d.toISOString();
+}
+
+export interface FeedSyncReport {
+  feed: string;
+  status: "ok" | "error";
+  fetched: number;
+  inserted: number;
+  error?: string;
+}
+
+export async function syncNewsFeeds() {
+  await ensureSeeded();
+
+  const allCompanies = await db.select().from(companies);
+  const parser = new XMLParser({
+    ignoreAttributes: false,
+    attributeNamePrefix: "@_",
+  });
+
+  const reports: FeedSyncReport[] = [];
+  let totalInserted = 0;
+
+  for (const feed of FEEDS) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      let xmlText = "";
+      try {
+        const res = await fetch(feed.url, {
+          signal: controller.signal,
+          headers: {
+            "User-Agent": "IL-Tech-Finder/1.0 (RSS Reader)",
+            Accept: "application/rss+xml, application/xml, text/xml",
+          },
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        xmlText = await res.text();
+      } finally {
+        clearTimeout(timer);
+      }
+
+      const parsed = parser.parse(xmlText);
+      const channel = parsed?.rss?.channel ?? parsed?.feed;
+      const rawItems = channel?.item ?? channel?.entry ?? [];
+      const items = (Array.isArray(rawItems) ? rawItems : [rawItems]).slice(0, 40);
+
+      let inserted = 0;
+      const now = new Date().toISOString();
+
+      for (const item of items) {
+        if (!item || !item.title) continue;
+        const title = stripHtml(
+          typeof item.title === "object" ? String(item.title["#text"] ?? "") : String(item.title)
+        );
+        const rawLink =
+          typeof item.link === "object"
+            ? String(item.link["@_href"] ?? item.link["#text"] ?? "")
+            : String(item.link ?? "");
+        const url = rawLink.trim();
+        if (!title || !url) continue;
+
+        const summaryRaw = String(item.description ?? item.summary ?? "");
+        const summary = stripHtml(summaryRaw).slice(0, 320);
+        const sourceTag =
+          typeof item.source === "object"
+            ? String(item.source["#text"] ?? feed.name)
+            : feed.name;
+        const publishedAt = normalizeDate(item.pubDate ?? item.published ?? item.updated);
+
+        const combinedLower = `${title} ${summary}`.toLowerCase();
+        const matchedCompany = allCompanies.find((c) => {
+          const nameLower = c.name.toLowerCase();
+          if (nameLower.length <= 3) {
+            return new RegExp(`\\b${nameLower}\\b`, "i").test(combinedLower);
+          }
+          return combinedLower.includes(nameLower);
+        });
+
+        const detectedAmountUsd = parseUsdFromText(`${title} ${summary}`);
+        const signalType = classifySignal(title, summary);
+
+        const res = await db
+          .insert(newsSignals)
+          .values({
+            title,
+            url,
+            source: sourceTag,
+            publishedAt,
+            summary: summary || null,
+            signalType,
+            matchedCompanyId: matchedCompany?.id ?? null,
+            detectedAmountUsd,
+            fetchedAt: now,
+          })
+          .onConflictDoNothing()
+          .returning({ id: newsSignals.id });
+
+        if (res.length > 0) {
+          inserted += 1;
+          totalInserted += 1;
+        }
+      }
+
+      reports.push({
+        feed: feed.name,
+        status: "ok",
+        fetched: items.length,
+        inserted,
+      });
+    } catch (err) {
+      reports.push({
+        feed: feed.name,
+        status: "error",
+        fetched: 0,
+        inserted: 0,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  const succeeded = reports.filter((r) => r.status === "ok");
+  const status =
+    succeeded.length === reports.length
+      ? "success"
+      : succeeded.length > 0
+      ? "partial"
+      : "error";
+
+  await db.insert(syncLogs).values({
+    syncType: "news_rss",
+    status,
+    itemsProcessed: totalInserted,
+    message: `Fetched ${succeeded.length}/${reports.length} feeds (${totalInserted} new headlines).`,
+    createdAt: new Date().toISOString(),
+  });
+
+  return {
+    status,
+    totalInserted,
+    reports,
+  };
+}
