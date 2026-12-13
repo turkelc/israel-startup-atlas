@@ -11,8 +11,12 @@ Full handoff notes, current data state and open items: `docs/PROJECT_CONTEXT.md`
   would then write to the live production database. These values belong only in Vercel env vars and GitHub
   repo secrets.
 - Never delete companies: hide them with `hidden_reason`.
-- Do not commit database dumps (`atlas-dump.sql`, `dump.sql`, `data/*.sql`) or `data/*.db`.
+- Do not commit database dumps (`atlas-dump.sql`, `dump.sql`, `data/*.sql`) or `data/*.db`. Migration and fix
+  SQL files for Turso are committed under `data/migrations/<date>-<topic>/`, with a README.
 - All site text is in English.
+- **Schema migrations are applied to Turso before a PR is merged.** Never merge a PR that needs a schema change
+  until Cem confirms the migration ran.
+- **Never merge to `main` yourself.** Open the PR; Cem merges.
 
 ## Tech stack
 Next.js 15 (App Router) · React 19 · TypeScript · Tailwind · Drizzle ORM · SQLite (better-sqlite3) locally,
