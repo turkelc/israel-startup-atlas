@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { drizzle as drizzleLibsql, type LibSQLDatabase } from "drizzle-orm/libsql";
 import { createClient } from "@libsql/client";
 import * as schema from "./schema";
+import { JOB_ARCHIVE_DDL } from "./job-archive-ddl";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -206,6 +207,7 @@ function initializeTables(sqlite: Database.Database) {
       created_at TEXT NOT NULL
     );
   `);
+  sqlite.exec(JOB_ARCHIVE_DDL); // hiring history (job_history, job_events, job_sync_runs, job_sync_status)
   // Job "titles" that were button texts (View position, More info, Details →, 0 Positions, ...)
   sqlite.exec(`DELETE FROM job_postings WHERE ats_provider = 'web' AND (
     lower(title) GLOB 'view*' OR lower(title) GLOB 'see *' OR lower(title) GLOB 'read*' OR lower(title) GLOB 'more*'
