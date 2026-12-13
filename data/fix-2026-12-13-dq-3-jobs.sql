@@ -9,7 +9,8 @@
 -- 1. Preview
 SELECT ats_provider, location, is_israel, COUNT(*) FROM job_postings WHERE location IN ('Tel Aviv, Israel', 'Israel / Remote', 'Israel / Global') GROUP BY 1, 2, 3;
 SELECT location, is_israel, COUNT(*) FROM job_postings WHERE location IN ('Chicago, IL', 'Chicago, IL | Denver, CO | Phoenix, AZ | Remote, US', 'Chicago, IL | Detroit, MI | Remote (Midwest)', 'Kfar Yona', 'WI, IL') GROUP BY 1, 2;
--- Other locations counted as Israel that mention IL without "Israel" (not changed here: review)
+-- Every location counted as Israel that ends in IL without the word "Israel": Israeli cities ("Tel Aviv-Yafo, il") are
+-- right; US ones (Chicago, IL) are fixed by this file. Anything else American here: note it for review.
 SELECT location, COUNT(*) FROM job_postings WHERE is_israel = 1 AND (location LIKE '%, IL' OR location LIKE '%, IL %' OR location LIKE '%, IL,%' OR location LIKE '%, IL |%') AND location NOT LIKE '%Israel%' GROUP BY 1;
 -- The Israeli-jobs KPI (Overview and Jobs) before
 SELECT COUNT(*) AS israeli_jobs_visible FROM job_postings j JOIN companies c ON c.id = j.company_id WHERE c.hidden_reason IS NULL AND j.is_israel = 1;

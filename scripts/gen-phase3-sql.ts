@@ -13,7 +13,8 @@
  *   fix-2026-12-13-dq-3-jobs.sql        invented locations, is_israel
  *   fix-2026-12-13-dq-4-websites.sql    websites of other companies, Elio / Elio Labs
  *   fix-2026-12-13-dq-5-sectors.sql     rule sectors, manual overrides, homepage taglines
- *   preview-2026-12-13-dq.sql           only the preview queries of the five fix files (read-only)
+ *   fix-2026-12-13-dq-6-sectors-gemini.sql  approved Gemini sectors
+ *   preview-2026-12-13-dq.sql           only the preview queries of the six fix files (read-only)
  */
 import Database from "better-sqlite3";
 import { writeFileSync } from "node:fs";
@@ -238,7 +239,8 @@ console.log("data/migrate-2026-12-13-dq.sql");
     [
       `SELECT ats_provider, location, is_israel, COUNT(*) FROM job_postings WHERE location IN ('Tel Aviv, Israel', 'Israel / Remote', 'Israel / Global') GROUP BY 1, 2, 3;`,
       `SELECT location, is_israel, COUNT(*) FROM job_postings WHERE location IN (${flips.map(q).join(", ")}) GROUP BY 1, 2;`,
-      `-- Other locations counted as Israel that mention IL without "Israel" (not changed here: review)`,
+      `-- Every location counted as Israel that ends in IL without the word "Israel": Israeli cities ("Tel Aviv-Yafo, il") are`,
+      `-- right; US ones (Chicago, IL) are fixed by this file. Anything else American here: note it for review.`,
       `SELECT location, COUNT(*) FROM job_postings WHERE is_israel = 1 AND (location LIKE '%, IL' OR location LIKE '%, IL %' OR location LIKE '%, IL,%' OR location LIKE '%, IL |%') AND location NOT LIKE '%Israel%' GROUP BY 1;`,
       `-- The Israeli-jobs KPI (Overview and Jobs) before`,
       kpi,
@@ -257,7 +259,7 @@ console.log("data/migrate-2026-12-13-dq.sql");
   for (const c of wrong) {
     apply.push(
       `DELETE FROM job_postings WHERE company_id IN (SELECT id FROM companies WHERE ${where(c)} AND (website_status IS NULL OR website_status <> 'manual'));`,
-      `UPDATE companies SET website_status = 'unverified', logo_url = NULL, ats_provider = NULL, ats_board_token = NULL, ats_comeet_uid = NULL, ats_comeet_token = NULL, careers_url = NULL, israel_evidence = CASE WHEN israel_evidence LIKE 'Israel-focused fund%' THEN israel_evidence ELSE NULL END WHERE ${where(c)} AND (website_status IS NULL OR website_status <> 'manual');`
+      `UPDATE companies SET website_status = 'unverified', logo_url = NULL, ats_provider = NULL, ats_board_token = NULL, ats_comeet_uid = NULL, ats_comeet_token = NULL, careers_url = NULL, israel_evidence = CASE WHEN israel_evidence LIKE 'Israel-focused fund%' THEN israel_evidence ELSE NULL END, tagline = CASE WHEN tagline_source IS NOT NULL THEN '' ELSE tagline END, tagline_source = NULL WHERE ${where(c)} AND (website_status IS NULL OR website_status <> 'manual');`
     );
   }
   const elio = idOf("companies", `name = 'Elio' AND hidden_reason IS NULL`);
@@ -299,7 +301,7 @@ console.log("data/migrate-2026-12-13-dq.sql");
 
 /* ---------- 5. sectors and taglines ---------- */
 {
-  const sectors = all(now, `SELECT name, domain, sector, sector_source FROM companies WHERE hidden_reason IS NULL AND sector_source IS NOT NULL AND domain <> '' ORDER BY name`);
+  const sectors = all(now, `SELECT name, domain, sector, sector_source FROM companies WHERE hidden_reason IS NULL AND (sector_source LIKE 'rules:%' OR sector_source = 'manual') AND domain <> '' ORDER BY name`);
   const taglines = all(now, `SELECT name, domain, tagline, tagline_source FROM companies WHERE hidden_reason IS NULL AND tagline_source IS NOT NULL AND domain <> '' ORDER BY name`);
   const apply = [
     `-- Sectors: rules on the official homepage description (sector_source = rules:<url>) and manual overrides (manual)`,
@@ -319,15 +321,37 @@ console.log("data/migrate-2026-12-13-dq.sql");
   file(
     "fix-2026-12-13-dq-5-sectors.sql",
     `Sectors and taglines: ${sectors.length} sectors (${sectors.filter((s) => s.sector_source === "manual").length} manual), ${taglines.length} taglines, matched by domain; only companies still in "Other" / without a tagline change.`,
-    `-- Gemini sectors are not in this file: they wait for approval of their sample (scripts/dq-sectors.ts --sample-gemini).`,
+    `-- Gemini sectors are in fix-2026-12-13-dq-6-sectors-gemini.sql (run after this file).`,
     counts,
     apply,
     counts
   );
 }
 
+/* ---------- 6. Gemini sectors ---------- */
+{
+  const sectors = all(now, `SELECT name, domain, sector, sector_source FROM companies WHERE hidden_reason IS NULL AND sector_source LIKE 'gemini:%' AND domain <> '' ORDER BY name`);
+  const list = sectors.map((c) => `(${q(c.domain)}, ${q(c.sector)})`).join(",\n  ");
+  const counts = [`SELECT sector, COUNT(*) FROM companies WHERE hidden_reason IS NULL GROUP BY sector ORDER BY 2 DESC;`];
+  file(
+    "fix-2026-12-13-dq-6-sectors-gemini.sql",
+    `Gemini sectors: ${sectors.length} companies (approved 13 Dec 2026), matched by domain; only companies still in "Other" change.`,
+    `-- Gemini read only the stored homepage description and chose from the taxonomy; only "high" confidence answers are here.`,
+    [
+      `-- Companies this file would change (still "Other" on this database)`,
+      `WITH g(domain, sector) AS (VALUES\n  ${list}\n)`,
+      `SELECT c.name, c.domain, g.sector FROM g JOIN companies c ON c.domain = g.domain WHERE c.hidden_reason IS NULL AND c.sector = 'Other' ORDER BY c.name;`,
+      ...counts,
+    ],
+    sectors.map(
+      (c) => `UPDATE companies SET sector = ${q(c.sector)}, sector_source = ${q(c.sector_source)} WHERE domain = ${q(c.domain)} AND hidden_reason IS NULL AND sector = 'Other';`
+    ),
+    counts
+  );
+}
+
 writeFileSync(
   "data/preview-2026-12-13-dq.sql",
-  [`-- Read-only previews of the five data-quality fix files. Changes nothing.`, `--   turso db shell israel-startup-atlas < data/preview-2026-12-13-dq.sql`, ``, ...previews].join("\n") + "\n"
+  [`-- Read-only previews of the six data-quality fix files. Changes nothing.`, `--   turso db shell israel-startup-atlas < data/preview-2026-12-13-dq.sql`, ``, ...previews].join("\n") + "\n"
 );
 console.log("data/preview-2026-12-13-dq.sql");
