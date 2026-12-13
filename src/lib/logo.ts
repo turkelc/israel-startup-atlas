@@ -100,7 +100,8 @@ export const isFallbackLogo = (url: string | null) => Boolean(url && url.startsW
 /** Store logos for companies that have a website but no logo yet (or only the old generic fallback). */
 export async function backfillLogos(limit = 60) {
   const rows = (await db.select().from(companies))
-    .filter((c) => c.domain && (c.logoUrl === null || isFallbackLogo(c.logoUrl)))
+    // An unverified website may belong to someone else (e.g. the acquirer): no logo from it.
+    .filter((c) => c.domain && c.websiteStatus !== "unverified" && (c.logoUrl === null || isFallbackLogo(c.logoUrl)))
     .slice(0, limit);
   for (let i = 0; i < rows.length; i += 4) {
     await Promise.all(
