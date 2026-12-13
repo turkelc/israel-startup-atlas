@@ -449,7 +449,13 @@ var AtlasScoring = (function () {
       if (Math.abs(sum - 100) > 1e-9) errors.push(key + ": weights add up to " + sum + ", not 100");
     });
 
+    // A spreadsheet error value or a formula in a rule cell means the rule was not stored as text.
+    var badCell = function (v) { return /^\s*(=|#(ERROR!|NAME\?|REF!|VALUE!|N\/A|DIV\/0!|NUM!|NULL!))/.test(String(v === undefined || v === null ? "" : v)); };
+    Object.keys(rules.groups || {}).forEach(function (key) {
+      (rules.groups[key] || []).forEach(function (g) { if (badCell(g.signal)) errors.push(key + "/" + g.id + ": signal cell holds a formula or an error ('" + g.signal + "')"); });
+    });
     (rules.classification || []).forEach(function (r) {
+      if (badCell(r.pattern)) errors.push("classification " + r.id + ": pattern cell holds a formula or an error ('" + r.pattern + "'); exact matches are written ^title$");
       if (r.active === false) return;
       if (!String(r.pattern || "").trim()) errors.push("classification " + r.id + ": empty pattern");
       if (typeof r.priority !== "number" || isNaN(r.priority)) errors.push("classification " + r.id + ": priority must be a number");

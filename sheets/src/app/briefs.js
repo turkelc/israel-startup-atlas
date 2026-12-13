@@ -86,9 +86,9 @@ function generateBriefs() {
       }
       if (validation === "ok") valid++;
       made++;
-      briefs.appendRow([cur.batchId, t.company.company_id, t.company.name, brief ? cellJson_(brief) : "", t.hash,
+      briefs.appendRow([cur.batchId, t.company.company_id, asText_(t.company.name), brief ? cellJson_(brief) : "", t.hash,
         AtlasBriefs.PROMPT_VERSION, model, nowIso_(), validation, "Pending"]);
-      rq.appendRow(["BR-" + t.hash.slice(0, 12), nowIso_(), "brief", t.company.name,
+      rq.appendRow(["BR-" + t.hash.slice(0, 12), nowIso_(), "brief", asText_(t.company.name),
         validation === "ok" ? "Check the brief in 'AI Briefs' against its facts, then Approve or Reject" : "Failed validation, will not be published: " + validation,
         "Pending", "", t.hash]);
     });
