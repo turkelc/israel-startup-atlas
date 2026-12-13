@@ -13,7 +13,7 @@
  */
 import fs from "node:fs";
 import { sqlite } from "@/db";
-import { recomputeCompany, normRoundType } from "@/lib/ingest";
+import { recomputeCompany, normRoundType, sameRoundKind } from "@/lib/ingest";
 import { geminiJson, hasGemini } from "@/lib/gemini";
 
 try {
@@ -53,7 +53,7 @@ async function main() {
     for (const [cid, list] of byCompany) {
       const kept: typeof rounds = [];
       for (const r of list) {
-        const keep = kept.find((k) => Math.abs(day(k.announced_date) - day(r.announced_date)) <= 20);
+        const keep = kept.find((k) => Math.abs(day(k.announced_date) - day(r.announced_date)) <= 20 && sameRoundKind(k.round_type, r.round_type));
         if (!keep) {
           kept.push(r);
           continue;

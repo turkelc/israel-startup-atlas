@@ -15,7 +15,7 @@ import { db } from "@/db";
 import { companies, fundingRounds, syncLogs } from "@/db/schema";
 import { geminiSearchJson, hasGemini, searchAvailable, GeminiQuotaError } from "./gemini";
 import { fetchArticleText } from "./deal-extractor";
-import { ingestEvent } from "./ingest";
+import { ingestEvent, sameRoundKind } from "./ingest";
 import { amountsIn, mentions, newsArticles, NewsUnavailable } from "./round-verify";
 import { normalizeName } from "./ingest";
 
@@ -81,9 +81,10 @@ Amounts in millions of USD. Only rounds you found in sources; empty list if none
       continue;
     }
     // A round of this company already stored within 60 days is the same round (amounts are often reported
-    // differently, e.g. "$64M" vs "$29M equity + $35M debt"): never add it twice
+    // differently, e.g. "$64M" vs "$29M equity + $35M debt"): never add it twice. A different stage
+    // announced together (Seed and Series A) is a separate round.
     const near = (await db.select().from(fundingRounds).where(eq(fundingRounds.companyId, c.id))).some(
-      (x) => Math.abs(new Date(x.announcedDate.length === 7 ? x.announcedDate + "-15" : x.announcedDate).getTime() - new Date(date.length === 7 ? date + "-15" : date).getTime()) <= 60 * 864e5
+      (x) => sameRoundKind(x.roundType, r.round) && Math.abs(new Date(x.announcedDate.length === 7 ? x.announcedDate + "-15" : x.announcedDate).getTime() - new Date(date.length === 7 ? date + "-15" : date).getTime()) <= 60 * 864e5
     );
     if (near) {
       merged++;

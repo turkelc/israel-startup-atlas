@@ -286,6 +286,21 @@ export function normRoundType(t?: string | null): string {
     .replace(/^./, (c) => c.toUpperCase());
 }
 
+/**
+ * Could two rounds stored close together be the same round? Not when both name a different stage
+ * (a $12M Seed and a $15M Series A announced together are two rounds). Same stage, an undisclosed
+ * type or a combined label ("Seed and Series A") count as the same round.
+ */
+export function sameRoundKind(a?: string | null, b?: string | null): boolean {
+  const n = (t?: string | null) => (t ?? "").toLowerCase().trim();
+  const x = n(a), y = n(b);
+  const loose = (t: string) => !t || t === "undisclosed" || /\band\b|\+|two rounds|expanded|venture|growth|strategic/.test(t);
+  if (loose(x) || loose(y)) return true;
+  const base = (t: string) =>
+    t.replace(/pre-seed/, "seed").replace(/\b(extension|ext\.?|expanded|round|funding)\b/g, "").replace(/(series [a-z])[-\s]?\d+$/, "$1").replace(/(series [a-z])\d$/, "$1").trim();
+  return base(x) === base(y);
+}
+
 export async function recomputeCompany(companyId: number) {
   const rounds = (await db.select().from(fundingRounds).where(eq(fundingRounds.companyId, companyId))).sort((a, b) =>
     b.announcedDate.localeCompare(a.announcedDate)

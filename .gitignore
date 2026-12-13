@@ -10,3 +10,4 @@ data/*.csv
 design-handoff/
 _legacy/
 tsconfig.tsbuildinfo
+data/*.sql
