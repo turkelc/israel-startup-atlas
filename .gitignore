@@ -11,3 +11,6 @@ design-handoff/
 _legacy/
 tsconfig.tsbuildinfo
 data/*.sql
+.DS_Store
+atlas-dump.sql
+dump.sql
