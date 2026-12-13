@@ -1,11 +1,11 @@
 # Israel Startup Atlas: project context (handoff)
 
 Paste this into a new chat, or point the assistant at this file, to continue the work.
-Last updated: 13 Dec 2026.
+Last updated: 13 Dec 2026 (evening).
 
 ## What it is
 A free, sourced replacement for Startup Nation Central's Finder (closed Sep 2026): Israeli startups,
-funding rounds, acquisitions, investors (VC portfolios) and open jobs. Built by Cem Turkel as a
+funding rounds, exits (acquisitions and IPOs), investors (VC portfolios) and open jobs. Built by Cem Turkel as a
 portfolio project. Core rule: every data point links to a source; unverifiable data is flagged or left out.
 
 - Live: https://israel-startup-atlas.vercel.app (each deploy also gets a long per-deploy URL; share the short one)
@@ -20,48 +20,80 @@ Next.js 15 (App Router) · React 19 · TypeScript · Tailwind · Drizzle ORM · 
 Turso (libSQL) in production · Gemini API `gemini-3.5-flash-lite` (structured output + Google Search
 grounding) · GitHub Actions (nightly) · Vercel (hosting) · Google Analytics via `NEXT_PUBLIC_GA_ID`.
 Node 22 is required (`engines` in package.json; better-sqlite3 does not build on Node 26).
+Tests: Node's built-in runner via `npm test` (`src/lib/*.test.ts`).
 
 ## Architecture
 
 ### Data model: events first (`src/lib/ingest.ts`)
-No hand-maintained company list. Every fact enters as an event (`kind: "funding" | "acquisition"`) with a
-source URL → `resolveCompany` (domain > slug > normalized name; origin = event | portfolio | ats_discovery |
-manual) → round/exit dedupe → `recomputeCompany` derives total funding, valuation, last round, status.
+No hand-maintained company list. Every fact enters as an event (`kind: "funding" | "acquisition" | "ipo"`)
+with a source URL → `resolveCompany` (domain > slug > normalized name; origin = event | portfolio |
+ats_discovery | manual) → round/exit dedupe → `recomputeCompany` derives total funding, valuation, last round,
+status (Active / Acquired / Public).
 Helpers: `normRoundType` ("series a" → "Series A"), `sameRoundKind` (rounds of different stages announced
 together, e.g. Seed + Series A, are separate rounds; same stage / "Undisclosed" / "Seed and Series A" = same).
+
+Exits: acquisitions and IPOs share the `acquisitions` table (`exit_type` 'Acquisition' | 'IPO').
+For an IPO, `acquirer_name` = "EXCHANGE: TICKER" (e.g. "TASE: SMSH"), `price_usd` = the company's valuation
+at the IPO price (it feeds latest valuation and exit totals; the amount raised goes in the summary), and
+`deal_status` = Closed (only completed listings are recorded). One IPO per company.
+
+### Investors (`src/lib/investor-key.ts`)
+`investorKey()` gives one key per firm ("Bessemer", "Bessemer Venture Partners LP" → same key) by dropping
+legal and generic suffixes. Different firms that would collide are kept apart and only merge across legal
+suffixes (LLC, Ltd ...): Fusion, Corner, Joule, Advent, Phoenix, ION / ION Group, Bain Capital / Bain Capital
+Ventures, Sorenson Capital / Sorenson Ventures, Maverick Capital / Maverick Ventures, Valor / Valor Equity
+Partners, Garage / The Garage, Union / Union Group, Valley Capital Partners / Valley Ventures, Kingfisher
+Investment / Kingfisher Equity Partners, More VC / More Capital.
+`INVESTOR_DISPLAY_NAMES` sets the shown name: proper spelling and the venture arm for corporates (NFX, Citi
+Ventures, Salesforce Ventures, Samsung Ventures ...). `resolveInvestor` reuses an investor with the same key
+and names new ones with the display name. Investors' `focusSectorsList` = top 3 sectors of the companies they backed.
 
 ### Tables (`src/db/schema.ts`, migrations as `addColumn` in `src/db/index.ts`)
 companies (incl. origin, website_status, israel_evidence, logo_url, enriched_at, history_checked_at,
 hidden_reason), funding_rounds (verify_status, verify_sources, verified_at, reported_total_usd),
 round_investors (is_lead, source_count, source_urls), investors (portfolio_url, israel_only, crawl_status),
-investor_portfolio, acquisitions, job_postings, news_signals, sync_logs, meta, portfolio_skips.
+investor_portfolio, acquisitions (exit_type), job_postings (first_seen_at), news_signals, sync_logs, meta,
+portfolio_skips.
 `hidden_reason` hides a company everywhere (never deleted): menu text, people, funds, non-Israeli, duplicates.
 
 ### Pipeline modules (`src/lib/`)
-- `news-sync.ts` + `news-extract.ts`: RSS (CTech, Globes, Google News) → Gemini extraction → events
+- `news-sync.ts` + `news-extract.ts`: RSS (CTech, Globes, Google News) → Gemini extraction → events.
+  Kinds: funding, acquisition, ipo (completed listings only, not filings or plans; exchange + ticker in
+  `acquirer`, `valuation_musd` = value at the IPO price). The keyword pre-filter includes IPO words.
 - `enrich.ts`: website lookup (Gemini Search + domain guesses) and verification score ≥1.5
   (name in title + tagline/sector words + Israel evidence + Gemini-suggested); `retryWebsites` weekly for
   unverified; non-destructive (marks unverified, never deletes). `src/db/overrides.ts` = manual website fixes
 - `logo.ts`: logo from site HTML (apple-touch-icon > svg > largest), served via `/api/logo?d=domain`
 - `ats-registry.ts`, `ats-sync.ts`, `discovery.ts`: jobs from Greenhouse, Lever, Ashby, Workable,
-  SmartRecruiters, Comeet + generic career pages; button texts like "View details" filtered out
+  SmartRecruiters, Comeet + generic career pages; button texts like "View details" filtered out.
+  Jobs are replaced on every sync; `first_seen_at` is carried over by externalId. `postedAt` = the ATS's real
+  publish date (Greenhouse `first_published`, Lever `createdAt`, Ashby `publishedAt`, Workable `published`,
+  SmartRecruiters `releasedDate`); Comeet has none, so it stays null. Job URLs pass through
+  `stripTrackingParams` (`url-clean.ts`: drops pms_*, utm_* and params holding an email).
 - `portfolio.ts` + `src/db/seed-funds.ts` (88 Israeli funds): portfolio crawler (3 page layouts)
 - `round-verify.ts`: second source per round (Google News RSS throttled 2.5s, company press pages, Gemini
   search); amount must match ±10%; investors kept only if named verbatim in the article
 - `funding-history.ts`: earlier rounds per company via Gemini Search, each confirmed in its own article;
   skips a round if one of the same stage exists within 60 days
+- `format.ts`: `roundCategory()` + `ROUND_CATEGORIES` (Pre-Seed, Seed, Series A, B, C, D+, Growth & Other,
+  Undisclosed); `jobDateLabel()` ("Posted <date>" or "Added <date>", in UTC)
 - `queries.ts`: all page data; overview is 2026-only (`OVERVIEW_YEAR`)
 
 ### Seed data
-`src/db/seed-events.ts`: 336 sourced 2026 events (239 rounds, 97 exits) from CTech's 2026 funding and M&A
-lists. `ensureSeeded` never runs against Turso.
+- `src/db/seed-events.ts`: 336 sourced 2026 events (239 rounds, 97 exits) from CTech's 2026 funding and M&A
+  lists. `ensureSeeded` never runs against Turso.
+- `scripts/seed-ipos-2026.ts`: the completed 2026 IPOs (see below); NIS converted at the Bank of Israel rate
+  of the IPO date.
 
 ### Frontend
 Pages: Overview (`src/app/page.tsx` + `FundingExplorer.tsx`: stacked monthly column chart, group by
-sector/round/size, $ or # rounds, click a month to filter, round-number gridlines), Companies
-(`CompaniesExplorer.tsx`, multi-select filters via `MultiSelect.tsx`), company profile, Funding & Exits,
-Investors, Jobs, About & Methodology (`src/app/about/page.tsx`). `/sync` admin console exists but is
-hidden from the menu and blocked in production.
+sector/round category/size, $ or # rounds, click a month to filter, round-number gridlines), Companies
+(`CompaniesExplorer.tsx`, multi-select filters via `MultiSelect.tsx`), company profile, Funding & Exits
+(`RoundsExplorer.tsx`: stage filter and badge by round category with the exact label small underneath; exits
+tab has an "Exit" column with Acquisition / IPO badges, no Status column), Investors, Jobs (`JobsBoard.tsx`:
+"Posted" / "Added" date per job, no technical aggregation card), About & Methodology
+(`src/app/about/page.tsx`). `InvestorChip.tsx`: one neutral chip for all investors, lead marked "LEAD".
+`/sync` admin console exists but is hidden from the menu and blocked in production.
 
 ### Production setup
 - `src/db/index.ts`: uses Turso when `TURSO_DATABASE_URL` is set, else `data/il-finder.db`
@@ -78,68 +110,70 @@ hidden from the menu and blocked in production.
 | Command | Purpose |
 |---|---|
 | `npm run dev` | local site (use `DISABLE_AUTO_SYNC=1 npm run dev` while a script runs) |
+| `npm test` | unit tests (`url-clean`, `investor-key`) |
 | `npm run refresh` | websites → funding history → investor verification (long; resumable) |
 | `npm run cleanup` | data QA: backup, merge duplicate rounds/companies, hide junk, rename, CSV report |
 | `npm run nightly` | the nightly job (local DB unless Turso env vars are set) |
 | `npm run portfolios` / `npm run verify` / `npm run enrich` | individual steps |
 | `npx tsx scripts/hide-companies.ts` | hide a curated list of non-Israeli companies |
+| `npx tsx scripts/merge-investors.ts [--apply]` | merge investor name variants (preview without `--apply`) |
+| `npx tsx scripts/seed-ipos-2026.ts [--apply]` | add the 2026 IPOs (preview without `--apply`; safe to re-run) |
+
+Running a script against Turso, without touching `.env.local` (token expires after a day):
+```sh
+export TURSO_DATABASE_URL=$(turso db show israel-startup-atlas --url)
+export TURSO_AUTH_TOKEN=$(turso db tokens create israel-startup-atlas -e 1d)
+npx tsx scripts/<script>.ts            # preview first: must end with "(Turso)"
+unset TURSO_DATABASE_URL TURSO_AUTH_TOKEN
+```
 
 ## Gotchas
 - Never put Turso credentials in `.env.local`: local scripts would write to the live database.
 - The live database is Turso. The local `data/il-finder.db` is a snapshot from 13 Dec 2026.
-- Schema changes (new column/table) must also be applied to Turso by hand
-  (`turso db shell israel-startup-atlas "ALTER TABLE ..."`), because migrations only run locally.
+- Schema changes (new column/table) must also be applied to Turso by hand, BEFORE pushing the code that uses
+  them, because migrations only run locally. Keep them as `data/migrate-YYYY-MM-DD.sql`; `data/*.sql` is
+  gitignored, so commit them with `git add -f`. `ALTER TABLE ... ADD COLUMN` fails if run twice.
 - Uploading a local DB to Turso: `sqlite3 data/il-finder.db .dump > dump.sql` then
-  `turso db shell israel-startup-atlas < dump.sql` (`--from-file` produced an empty database).
+  `turso db shell israel-startup-atlas < dump.sql` (`--from-file` produced an empty database). Delete the dump
+  afterwards (gitignored).
+- `data/fix-sett.sql` is already applied and uses hard-coded investor IDs from before the investor merge:
+  do not run it again.
 - Stop `npm run dev` before long scripts (two writers on one SQLite file).
 - Public repos: GitHub pauses scheduled workflows after 60 days without commits.
 
-## Data state (13 Dec 2026, after cleanup)
-~786 companies (~80 hidden), 722 funding rounds (253 in 2026, ~$16.5B), 97 acquisitions, ~3,100 jobs
-(~890 in Israel), 634 investors. About 150 of the 2026 rounds have investors.
-Cleanup merged 13 duplicate rounds, hid 63 + 19 non-companies/non-Israeli entries, renamed 97 broken names.
+## Done on 13 Dec 2026 (commit 42e593e, deployed)
+- Round categories for the stage filter, badges and the overview chart; neutral investor chips
+- Investor merge: 165 duplicate records merged (locally and on Turso), kept-apart list and display names as
+  described under Investors
+- IPO exits: "ipo" event kind, extractor rule, Exit column with Acquisition / IPO badges, company status
+  "Public". 2026 IPO seed applied locally and on Turso:
+  - XTEND: NASDAQ: XTND, 17 Feb 2026, $1.5B valuation, $152M raised; listed through a reverse merger with
+    JFB Construction Holdings, not a traditional IPO (Globes)
+  - Smart Shooter: TASE: SMSH, 2 Mar 2026, ~$293M post-money, NIS 200M (~$65M) raised (CTech)
+  - Cando Drones: TASE: CNDO, 8 Jul 2026, NIS 102M (~$33.5M) post-money, NIS 19M (~$6.2M) raised (Globes;
+    BoI rate 3.044)
+  - Left out: Quantum X Labs (merger), Duke Robotics (uplisting from OTC); filed or planned only: UVision,
+    Silentium, Civan Lasers, BridgeWise, Lendbuzz, Cato Networks
+- Job dates: `first_seen_at` kept across syncs; "Posted" / "Added" on the Jobs page; jobs header simplified
+- Turso migration `data/migrate-2026-12-13.sql` applied (job_postings.first_seen_at backfilled from
+  synced_at; acquisitions.exit_type)
+- Earlier the same day: tracking params stripped from job URLs (`url-clean.ts`, PR #1; cleanup SQL applied on
+  Turso); `atlas-dump.sql` removed from the repo; CLAUDE.md added
+
+## Data state (Turso, 13 Dec 2026 evening)
+805 companies (83 hidden), 736 funding rounds (256 in 2026, ~$16.7B), 103 exits (100 acquisitions, 3 IPOs),
+4,534 jobs (1,064 in Israel), 1,132 investors after the merge. 182 of the 2026 rounds have investors.
 
 ## Open items
-1. Apply `data/fix-sett.sql` to Turso (restores Sett's $15M Series A, merged by mistake)
-2. Confirm the first GitHub Actions nightly run succeeds; make the repo public for the portfolio
-3. Missing investors on ~100 2026 rounds: let Gemini read unreachable articles (url_context tool), keep the
+1. Check the deploy of 42e593e on the live site: exits tab badges, merged investor names, job dates
+2. Confirm the GitHub Actions nightly runs succeed; make the repo public for the portfolio
+3. Missing investors on ~75 2026 rounds: let Gemini read unreachable articles (url_context tool), keep the
    verbatim-quote rule
-4. IPOs are not tracked: new event kind, extractor rule, "Public · ticker" badge, 2026 IPO seed
-5. Funding history for the ~97 renamed companies (e.g. BeeHero shows $0): one-off batch run
-6. History rounds use Google News redirect links as sources: resolve them to article URLs
+4. Funding history for the ~97 renamed companies (e.g. BeeHero shows $0): one-off batch run
+5. History rounds use Google News redirect links as sources: resolve them to article URLs
+6. Fund websites still unresolved (Fortissimo, ScaleUp, Catalyst, Terra, ...)
 7. README: live link and screenshots; custom domain (e.g. israelstartupatlas.com); cookie banner later
-8. Fund websites still unresolved (Fortissimo, ScaleUp, Catalyst, Terra, ...)
-
-## In progress (13 Dec 2026, afternoon): UI and data fixes, NOT committed yet
-Requested by Cem: tidy round types, neutral investor chips, drop the exit "Status" column, merge duplicate
-investors and show their main industries, mark exits as IPO or Acquisition, simplify the jobs header and
-show when each job was added.
-
-Done in the working tree (tsc passes, not built or pushed):
-- `src/lib/format.ts`: `roundCategory()` + `ROUND_CATEGORIES` (Pre-Seed, Seed, Series A, B, C, D+, Growth & Other,
-  Undisclosed). Used by the Funding & Exits stage filter/badge (exact label shown small under the badge) and by
-  the overview chart's "round" grouping
-- `src/components/InvestorChip.tsx`: one chip style for all investors, lead marked with a small "LEAD" tag;
-  used in `RoundsExplorer.tsx` and the company page
-- `RoundsExplorer.tsx` exits tab: Status column removed, new "Exit" column (Acquisition / IPO badge)
-- Schema: `acquisitions.exit_type` ('Acquisition' | 'IPO'), `job_postings.first_seen_at`; local migrations added
-  in `src/db/index.ts`; Turso migration in `data/migrate-2026-12-13.sql` (must run on Turso BEFORE deploying,
-  otherwise queries fail on the missing columns)
-- `src/lib/ingest.ts`: `DealEvent.kind` accepts "ipo" (stored as an exit with exit_type IPO, acquirerName =
-  exchange/ticker, company status "Public"); `investorKey()` groups investor name variants and
-  `resolveInvestor` reuses an existing investor with the same key
-- `scripts/merge-investors.ts`: preview by default, `--apply` merges (local DB, or Turso with the env vars
-  prefixed on the command line). Reviewed groups look right (Bessemer x5, Glilot x6, Aleph/Aleph VC,
-  Insight x3 ...); Fusion, Corner, Joule, Advent, Phoenix are kept apart on purpose
-- `src/lib/queries.ts`: investors' `focusSectorsList` = top 3 sectors of the companies they backed
-
-Still to do:
-1. `src/lib/ats-sync.ts`: jobs are deleted and re-inserted on every sync; keep `firstSeenAt` from the previous
-   rows (map by externalId) and set it to now for new postings
-2. `src/components/JobsBoard.tsx` / `src/app/jobs/page.tsx`: remove the technical "Automatic Career Page & ATS
-   Aggregation" card and the "Live roles aggregated from ... APIs" subtitle; show "Posted <date>" (postedAt, when
-   it parses) or "Added <date>" (firstSeenAt) on each job; `queryJobs` must return firstSeenAt
-3. `src/lib/news-extract.ts`: add "ipo" to the kind enum and prompt (completed listings only, not plans);
-   exchange + ticker into `acquirer`
-4. Run `npx tsx scripts/merge-investors.ts`, then `--apply` locally, then on Turso
-5. `next build`, run `data/migrate-2026-12-13.sql` on Turso, then commit and push
+8. Watch for 2026 IPOs still pending (UVision, Silentium, Civan Lasers, BridgeWise, Lendbuzz); the extractor
+   should pick them up, otherwise add them to `seed-ipos-2026.ts`
+9. `atlas-dump.sql` (with one third-party email in a job URL) is still in Git history (commit 93a8e3d);
+   rewrite history before making the repo public if that matters
