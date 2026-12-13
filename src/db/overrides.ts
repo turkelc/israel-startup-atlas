@@ -4,4 +4,37 @@
 export const WEBSITE_OVERRIDES: Record<string, string> = {
   Bites: "https://mybites.io",
   Slice: "https://www.sliceglobal.com",
+  // elio.com is a parked domain; eliolabs.com lists the founders named in the funding article (CTech, Jul 2026)
+  Elio: "https://www.eliolabs.com",
 };
+
+// Manual sector corrections (approved 13 Dec 2026). They win over the rules and Gemini in scripts/dq-sectors.ts.
+export const SECTOR_OVERRIDES: Record<string, string> = {
+  ControlMonkey: "Cloud & Infra", // infrastructure-as-code automation; its homepage leads with "cyber resilience"
+  Cubic: "Mobility & Automotive", // freight forwarder; the taxonomy's closest fit for logistics
+};
+
+// Investor names approved as one firm although the merge key keeps them apart (13 Dec 2026).
+// The first name is the display name; scripts/merge-investors.ts merges them and records the others as aliases.
+// Fund families and company / venture-arm pairs are not listed here unless approved one by one.
+export const INVESTOR_SAME_FIRM: string[][] = [
+  ["U.S. Venture Partners", "US Venture Partners"],
+  ["D1 Capital Partners", "D1 Capital"],
+  ["Hack VC", "HackVC"],
+  ["Venrock", "Venrock Associates L.P"],
+  ["T. Rowe Price", "T. Rowe Price Associates, Inc."],
+  ["Qumra Capital", "Qumra Capita"],
+  ["BrightPixel Capital", "Bright Pixel Capital S.C.R. S.A."],
+  ["MoreVC", "More VC"],
+  ["S Capital", "S Capital VC"],
+  ["Georgian", "Georgian Partners Growth LP"],
+  ["ClearSky", "ClearSky Security"],
+  ["GlenRock", "GlenRock Israel"],
+  ["NewSpring", "NewSpring Growth"],
+];
+
+// Companies with the same (normalized) name that were checked and are different companies, by domain.
+// The duplicate-company check in src/lib/data-quality.ts skips these groups.
+export const DISTINCT_COMPANIES: string[][] = [
+  ["anima.com", "animaapp.com"], // kept separate (decision 13 Dec 2026)
+];
