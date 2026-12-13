@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { companies, jobPostings, syncLogs } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
 import { isIsraelLocation } from "./format";
+import { stripTrackingParams } from "./url-clean";
 
 export interface NormalizedJob {
   externalId: string;
@@ -801,7 +802,7 @@ export async function syncCompanyJobs(
           location: j.location,
           isIsrael: j.isIsrael ? 1 : 0,
           atsProvider: j.atsProvider,
-          applyUrl: j.applyUrl,
+          applyUrl: stripTrackingParams(j.applyUrl),
           postedAt: j.postedAt,
           syncedAt: now,
         });
