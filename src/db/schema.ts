@@ -127,6 +127,7 @@ export const acquisitions = sqliteTable("acquisitions", {
   closedDate: text("closed_date"),
   priceUsd: integer("price_usd"),
   dealStatus: text("deal_status").notNull().default("Closed"),
+  exitType: text("exit_type").notNull().default("Acquisition"), // Acquisition | IPO
   summary: text("summary"),
   sourceUrl: text("source_url"),
 });
@@ -147,6 +148,7 @@ export const jobPostings = sqliteTable(
     applyUrl: text("apply_url").notNull(),
     postedAt: text("posted_at"),
     syncedAt: text("synced_at").notNull(),
+    firstSeenAt: text("first_seen_at"), // when the atlas first saw the posting (kept across syncs)
   },
   (table) => [
     uniqueIndex("job_external_unique_idx").on(

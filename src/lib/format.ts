@@ -37,6 +37,25 @@ export function formatDate(dateStr: string | null | undefined): string {
   });
 }
 
+/** A real calendar date from an ATS value (ISO string or epoch seconds/ms), or null. */
+function parseJobDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const v = value.trim();
+  const d = /^\d{10}$/.test(v) ? new Date(Number(v) * 1000) : /^\d{13}$/.test(v) ? new Date(Number(v)) : new Date(v);
+  const t = d.getTime();
+  if (Number.isNaN(t) || d.getUTCFullYear() < 2000 || t > Date.now() + 86_400_000) return null;
+  return d;
+}
+
+/** "Posted Dec 3, 2026" when the ATS gave a usable date, else "Added <date>" from when the atlas first saw it. */
+export function jobDateLabel(postedAt: string | null | undefined, firstSeenAt: string | null | undefined): string | null {
+  const fmt = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  const posted = parseJobDate(postedAt);
+  if (posted) return `Posted ${fmt(posted)}`;
+  const added = parseJobDate(firstSeenAt);
+  return added ? `Added ${fmt(added)}` : null;
+}
+
 export function slugify(input: string): string {
   return input
     .toLowerCase()
@@ -99,4 +118,17 @@ export function safeJsonParseArray(val: string | null | undefined): string[] {
   } catch {
     return [];
   }
+}
+
+/** Main stage buckets for filters and charts; the exact label (e.g. "Series B extension") stays on the round. */
+export const ROUND_CATEGORIES = ["Pre-Seed", "Seed", "Series A", "Series B", "Series C", "Series D+", "Growth & Other", "Undisclosed"];
+export function roundCategory(t?: string | null): string {
+  const s = (t ?? "").toLowerCase();
+  if (!s || /undisclosed|two rounds/.test(s)) return "Undisclosed";
+  const series = [...s.matchAll(/series ([a-z])/g)].map((m) => m[1]).sort();
+  const top = series.pop(); // "Seed and Series A" counts as Series A
+  if (top) return top === "a" ? "Series A" : top === "b" ? "Series B" : top === "c" ? "Series C" : "Series D+";
+  if (/seed/.test(s.replace(/pre-?seed/g, ""))) return "Seed";
+  if (/pre-?seed/.test(s)) return "Pre-Seed";
+  return "Growth & Other";
 }

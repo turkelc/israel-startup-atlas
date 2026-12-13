@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { InvestorChip } from "@/components/InvestorChip";
+import { ROUND_CATEGORIES, roundCategory } from "@/lib/format";
 import { useMemo, useState } from "react";
 import { Search, ArrowUpRight } from "lucide-react";
 import { CompanyLogo } from "./CompanyLogo";
@@ -30,6 +32,7 @@ export interface AcquisitionRow {
   closedDate: string | null;
   priceUsd: number | null;
   dealStatus: string;
+  exitType?: string;
   summary: string | null;
 }
 
@@ -61,7 +64,7 @@ export function RoundsExplorer({
       );
     }
     if (roundType !== "all") {
-      list = list.filter((r) => r.roundType === roundType);
+      list = list.filter((r) => roundCategory(r.roundType) === roundType);
     }
     if (sector !== "all") {
       list = list.filter((r) => r.companySector === sector);
@@ -104,7 +107,7 @@ export function RoundsExplorer({
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            Acquisitions & Exits ({acquisitions.length})
+            Exits: Acquisitions &amp; IPOs ({acquisitions.length})
           </button>
         </div>
       </div>
@@ -133,8 +136,8 @@ export function RoundsExplorer({
                 onChange={(e) => setRoundType(e.target.value)}
                 className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white outline-none focus:border-blue-500"
               >
-                <option value="all">All Round Types</option>
-                {roundTypes.map((rt) => (
+                <option value="all">All Stages</option>
+                {ROUND_CATEGORIES.filter((c) => roundTypes.some((rt) => roundCategory(rt) === c)).map((rt) => (
                   <option key={rt} value={rt}>
                     {rt}
                   </option>
@@ -201,8 +204,11 @@ export function RoundsExplorer({
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
                       <span className="inline-flex px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 font-semibold border border-blue-100">
-                        {r.roundType}
+                        {roundCategory(r.roundType)}
                       </span>
+                      {r.roundType !== roundCategory(r.roundType) && r.roundType !== "Undisclosed" && (
+                        <div className="text-[10px] text-slate-400 mt-0.5">{r.roundType}</div>
+                      )}
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap text-right font-semibold text-slate-900 tabular-nums">
                       {formatUsd(r.amountUsd)}
@@ -214,18 +220,7 @@ export function RoundsExplorer({
                       <div className="flex flex-wrap gap-1">
                         {r.investors.length > 0 ? (
                           r.investors.map((inv) => (
-                            <Link
-                              key={inv.id}
-                              href={`/investors/${inv.slug}`}
-                              className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] border transition-colors ${
-                                inv.isLead
-                                  ? "bg-indigo-50 text-indigo-800 border-indigo-200 font-semibold"
-                                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                              }`}
-                            >
-                              {inv.name}
-                              {inv.isLead ? " (Lead)" : ""}
-                            </Link>
+                            <InvestorChip key={inv.id} name={inv.name} slug={inv.slug} isLead={inv.isLead} />
                           ))
                         ) : (
                           <span className="text-slate-400">Undisclosed</span>
@@ -245,10 +240,10 @@ export function RoundsExplorer({
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                   <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4">Acquired Startup</th>
-                  <th className="py-3 px-4">Acquirer</th>
+                  <th className="py-3 px-4">Company</th>
+                  <th className="py-3 px-3">Exit</th>
+                  <th className="py-3 px-4">Acquirer / Exchange</th>
                   <th className="py-3 px-3 text-right">Deal Value</th>
-                  <th className="py-3 px-3">Status</th>
                   <th className="py-3 px-4">Summary</th>
                 </tr>
               </thead>
@@ -270,22 +265,20 @@ export function RoundsExplorer({
                         a.targetName
                       )}
                     </td>
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      <span
+                        className={`inline-flex px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                          a.exitType === "IPO" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-violet-50 text-violet-700 border-violet-200"
+                        }`}
+                      >
+                        {a.exitType === "IPO" ? "IPO" : "Acquisition"}
+                      </span>
+                    </td>
                     <td className="py-3 px-4 whitespace-nowrap font-medium text-slate-800">
                       {a.acquirerName}
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap text-right font-bold text-slate-900 tabular-nums">
                       {formatUsd(a.priceUsd)}
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap">
-                      <span
-                        className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                          a.dealStatus === "Closed"
-                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                            : "bg-amber-50 text-amber-700 border border-amber-200"
-                        }`}
-                      >
-                        {a.dealStatus}
-                      </span>
                     </td>
                     <td className="py-3 px-4 text-slate-600 max-w-md">
                       {a.summary || "—"}

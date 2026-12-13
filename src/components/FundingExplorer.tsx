@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
-import { formatDate, formatUsd } from "@/lib/format";
+import { formatDate, formatUsd, roundCategory, ROUND_CATEGORIES } from "@/lib/format";
 import { CompanyLogo } from "@/components/CompanyLogo";
 
 export interface ExplorerRound {
@@ -26,13 +26,7 @@ const COLORS = ["#2563eb", "#93c5fd", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6"
 const MAX_SERIES = 6; // the rest is grouped as "Other"
 
 function roundGroup(t: string): string {
-  const s = t.toLowerCase();
-  if (/pre-?seed|seed/.test(s)) return "Pre-Seed / Seed";
-  if (/series a/.test(s)) return "Series A";
-  if (/series b/.test(s)) return "Series B";
-  if (/series [c-h]/.test(s)) return "Series C+";
-  if (/undisclosed/.test(s) || !s) return "Undisclosed";
-  return "Growth / Strategic";
+  return roundCategory(t);
 }
 
 function sizeGroup(a: number | null): string {
@@ -75,6 +69,7 @@ export function FundingExplorer({
     for (const r of rounds) totals.set(keyFor(r, groupBy), (totals.get(keyFor(r, groupBy)) ?? 0) + val(r));
     let keys = [...totals.keys()].sort((a, b) => (totals.get(b) ?? 0) - (totals.get(a) ?? 0));
     if (groupBy === "size") keys = SIZE_ORDER.filter((k) => totals.has(k));
+    if (groupBy === "round") keys = ROUND_CATEGORIES.filter((k) => totals.has(k));
     const main = keys.slice(0, MAX_SERIES);
     const hasOther = keys.length > MAX_SERIES;
     const names = hasOther ? [...main, "Other"] : main;

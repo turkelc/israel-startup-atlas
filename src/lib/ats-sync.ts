@@ -103,7 +103,8 @@ export async function fetchGreenhouseJobs(boardToken: string): Promise<Normalize
       applyUrl: String(
         j.absolute_url || `https://boards.greenhouse.io/${boardToken}/jobs/${j.id}`
       ),
-      postedAt: j.updated_at ? String(j.updated_at) : null,
+      // first_published is when the job went live; updated_at changes on every edit.
+      postedAt: j.first_published ? String(j.first_published) : null,
     };
   });
 }
@@ -188,7 +189,8 @@ function normalizeComeetArray(jobs: Record<string, unknown>[]): NormalizedJob[] 
       applyUrl: String(
         j.url_active_page || j.url_comeet_hosted_page || "https://www.comeet.com"
       ),
-      postedAt: j.time_updated ? String(j.time_updated) : null,
+      // Comeet only exposes time_updated, not a posting date; the page shows "Added" (first seen) instead.
+      postedAt: null,
     };
   });
 }
@@ -782,6 +784,13 @@ export async function syncCompanyJobs(
     const now = new Date().toISOString();
 
     if (jobs.length > 0) {
+      // Rows are replaced on every sync; keep when each posting was first seen.
+      const previous = await db
+        .select({ externalId: jobPostings.externalId, firstSeenAt: jobPostings.firstSeenAt, syncedAt: jobPostings.syncedAt })
+        .from(jobPostings)
+        .where(eq(jobPostings.companyId, company.id));
+      const firstSeen = new Map(previous.map((p) => [p.externalId, p.firstSeenAt ?? p.syncedAt]));
+
       await db
         .delete(jobPostings)
         .where(eq(jobPostings.companyId, company.id));
@@ -805,6 +814,7 @@ export async function syncCompanyJobs(
           applyUrl: stripTrackingParams(j.applyUrl),
           postedAt: j.postedAt,
           syncedAt: now,
+          firstSeenAt: firstSeen.get(j.externalId) ?? now,
         });
       }
 

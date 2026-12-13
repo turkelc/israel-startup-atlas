@@ -19,6 +19,14 @@ import {
 } from "./auto-sync";
 import { safeJsonParseArray } from "./format";
 
+/** An investor's main industries: the most common sectors among the companies it backed (top 3). */
+function mainSectors(sectors: (string | null | undefined)[], fallback: string[]): string[] {
+  const n = new Map<string, number>();
+  for (const s of sectors) if (s && s !== "Other") n.set(s, (n.get(s) ?? 0) + 1);
+  const top = [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([s]) => s);
+  return top.length ? top : fallback;
+}
+
 export const OVERVIEW_YEAR = "2026";
 
 export async function getEcosystemOverview() {
@@ -502,6 +510,7 @@ export async function queryInvestors(q?: string, type?: string) {
   const allRounds = await db.select().from(fundingRounds);
   const allCompanies = (await db.select().from(companies)).filter((c) => !c.hiddenReason);
   const allLinks = await db.select().from(roundInvestors);
+  const allListed = await db.select().from(investorPortfolio);
 
   const roundMap = new Map(allRounds.map((r) => [r.id, r]));
   const compMap = new Map(allCompanies.map((c) => [c.id, c]));
@@ -527,9 +536,10 @@ export async function queryInvestors(q?: string, type?: string) {
       .filter((x): x is NonNullable<typeof x> => Boolean(x))
       .map((c) => ({ name: c.name, slug: c.slug }));
 
+    const backed = new Set([...portfolioIds, ...allListed.filter((l) => l.investorId === inv.id).map((l) => l.companyId)]);
     return {
       ...inv,
-      focusSectorsList: safeJsonParseArray(inv.focusSectors),
+      focusSectorsList: mainSectors([...backed].map((cid) => compMap.get(cid)?.sector), safeJsonParseArray(inv.focusSectors)),
       roundsCount: links.length,
       leadRounds,
       portfolioCount: portfolioIds.size,
@@ -630,7 +640,7 @@ export async function getInvestorProfile(slug: string) {
   return {
     investor: {
       ...investor,
-      focusSectorsList: safeJsonParseArray(investor.focusSectors),
+      focusSectorsList: mainSectors([...portfolioCompaniesMap.values()].map((c) => c.sector), safeJsonParseArray(investor.focusSectors)),
     },
     rounds: participatedRounds,
     portfolio: Array.from(portfolioCompaniesMap.values()).sort(

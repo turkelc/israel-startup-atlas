@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { InvestorChip } from "@/components/InvestorChip";
 import { notFound } from "next/navigation";
 import {
   ArrowLeft,
@@ -296,18 +297,7 @@ export default async function CompanyProfilePage({
                         <div className="flex flex-wrap gap-1">
                           {r.investors.length > 0 ? (
                             r.investors.map((inv) => (
-                              <Link
-                                key={inv.id}
-                                href={`/investors/${inv.slug}`}
-                                className={`px-2 py-0.5 rounded text-[11px] border ${
-                                  inv.isLead
-                                    ? "bg-indigo-50 text-indigo-800 border-indigo-200 font-semibold"
-                                    : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                                }`}
-                              >
-                                {inv.name}
-                                {inv.isLead ? " (Lead)" : ""}
-                              </Link>
+                              <InvestorChip key={inv.id} name={inv.name} slug={inv.slug} isLead={inv.isLead} />
                             ))
                           ) : (
                             <span className="text-slate-400">Undisclosed</span>
@@ -364,26 +354,7 @@ export default async function CompanyProfilePage({
           ) : (
             <div className="divide-y divide-slate-100">
               {investors.map((inv) => (
-                <Link
-                  key={inv.id}
-                  href={`/investors/${inv.slug}`}
-                  className="px-5 py-3 flex items-center justify-between hover:bg-slate-50 text-xs"
-                >
-                  <div>
-                    <div className="font-semibold text-slate-900">{inv.name}</div>
-                    <div className="text-[11px] text-slate-400">{inv.type}</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="font-medium text-slate-700">
-                      {inv.totalRounds} round{inv.totalRounds === 1 ? "" : "s"}
-                    </div>
-                    {inv.leadRounds > 0 && (
-                      <div className="text-[10px] font-semibold text-indigo-600">
-                        Led {inv.leadRounds}
-                      </div>
-                    )}
-                  </div>
-                </Link>
+                <InvestorChip key={inv.id} name={inv.name} slug={inv.slug} isLead={inv.leadRounds > 0} />
               ))}
             </div>
           )}

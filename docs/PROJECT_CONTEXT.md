@@ -109,3 +109,37 @@ Cleanup merged 13 duplicate rounds, hid 63 + 19 non-companies/non-Israeli entrie
 6. History rounds use Google News redirect links as sources: resolve them to article URLs
 7. README: live link and screenshots; custom domain (e.g. israelstartupatlas.com); cookie banner later
 8. Fund websites still unresolved (Fortissimo, ScaleUp, Catalyst, Terra, ...)
+
+## In progress (13 Dec 2026, afternoon): UI and data fixes, NOT committed yet
+Requested by Cem: tidy round types, neutral investor chips, drop the exit "Status" column, merge duplicate
+investors and show their main industries, mark exits as IPO or Acquisition, simplify the jobs header and
+show when each job was added.
+
+Done in the working tree (tsc passes, not built or pushed):
+- `src/lib/format.ts`: `roundCategory()` + `ROUND_CATEGORIES` (Pre-Seed, Seed, Series A, B, C, D+, Growth & Other,
+  Undisclosed). Used by the Funding & Exits stage filter/badge (exact label shown small under the badge) and by
+  the overview chart's "round" grouping
+- `src/components/InvestorChip.tsx`: one chip style for all investors, lead marked with a small "LEAD" tag;
+  used in `RoundsExplorer.tsx` and the company page
+- `RoundsExplorer.tsx` exits tab: Status column removed, new "Exit" column (Acquisition / IPO badge)
+- Schema: `acquisitions.exit_type` ('Acquisition' | 'IPO'), `job_postings.first_seen_at`; local migrations added
+  in `src/db/index.ts`; Turso migration in `data/migrate-2026-12-13.sql` (must run on Turso BEFORE deploying,
+  otherwise queries fail on the missing columns)
+- `src/lib/ingest.ts`: `DealEvent.kind` accepts "ipo" (stored as an exit with exit_type IPO, acquirerName =
+  exchange/ticker, company status "Public"); `investorKey()` groups investor name variants and
+  `resolveInvestor` reuses an existing investor with the same key
+- `scripts/merge-investors.ts`: preview by default, `--apply` merges (local DB, or Turso with the env vars
+  prefixed on the command line). Reviewed groups look right (Bessemer x5, Glilot x6, Aleph/Aleph VC,
+  Insight x3 ...); Fusion, Corner, Joule, Advent, Phoenix are kept apart on purpose
+- `src/lib/queries.ts`: investors' `focusSectorsList` = top 3 sectors of the companies they backed
+
+Still to do:
+1. `src/lib/ats-sync.ts`: jobs are deleted and re-inserted on every sync; keep `firstSeenAt` from the previous
+   rows (map by externalId) and set it to now for new postings
+2. `src/components/JobsBoard.tsx` / `src/app/jobs/page.tsx`: remove the technical "Automatic Career Page & ATS
+   Aggregation" card and the "Live roles aggregated from ... APIs" subtitle; show "Posted <date>" (postedAt, when
+   it parses) or "Added <date>" (firstSeenAt) on each job; `queryJobs` must return firstSeenAt
+3. `src/lib/news-extract.ts`: add "ipo" to the kind enum and prompt (completed listings only, not plans);
+   exchange + ticker into `acquirer`
+4. Run `npx tsx scripts/merge-investors.ts`, then `--apply` locally, then on Turso
+5. `next build`, run `data/migrate-2026-12-13.sql` on Turso, then commit and push

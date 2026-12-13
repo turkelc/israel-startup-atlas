@@ -1,17 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import {
   Briefcase,
   ExternalLink,
   MapPin,
-  RefreshCw,
   Search,
 } from "lucide-react";
 import { CompanyLogo } from "./CompanyLogo";
 import { AutoSyncWatcher } from "./AutoSyncWatcher";
+import { jobDateLabel } from "@/lib/format";
 
 export interface JobRow {
   id: number;
@@ -22,6 +21,8 @@ export interface JobRow {
   isIsrael: number;
   atsProvider: string;
   applyUrl: string;
+  postedAt: string | null;
+  firstSeenAt: string | null;
   companyName: string;
   companySlug: string;
   companySector: string;
@@ -49,13 +50,10 @@ export function JobsBoard({
     lastJobsMessage: string | null;
   };
 }) {
-  const router = useRouter();
   const [q, setQ] = useState("");
   const [sector, setSector] = useState("all");
   const [companySlug, setCompanySlug] = useState("all");
   const [israelOnly, setIsraelOnly] = useState(true);
-  const [syncing, setSyncing] = useState(false);
-  const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     let list = initialJobs;
@@ -77,75 +75,9 @@ export function JobsBoard({
     return list;
   }, [initialJobs, israelOnly, sector, companySlug, q]);
 
-  async function handleSyncAll() {
-    setSyncing(true);
-    setSyncMessage(null);
-    try {
-      const res = await fetch("/api/sync/jobs", { method: "POST" });
-      const data = await res.json();
-      if (res.ok) {
-        setSyncMessage(
-          `Synced ${data.succeededBoards}/${data.totalBoards} ATS boards — ${data.totalJobs} live jobs stored.`
-        );
-        router.refresh();
-      } else {
-        setSyncMessage(data.error || "Sync failed");
-      }
-    } catch (err) {
-      setSyncMessage(err instanceof Error ? err.message : "Network error");
-    } finally {
-      setSyncing(false);
-    }
-  }
-
   return (
     <div className="space-y-4">
       <AutoSyncWatcher active={syncState.jobsSyncing || initialJobs.length === 0} />
-
-      {/* Auto-Sync Status Banner */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Automatic Career Page &amp; ATS Aggregation ({atsCompanies.length}{" "}
-              company career sites)
-            </h2>
-            {syncState.jobsSyncing && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-semibold border border-blue-200">
-                <RefreshCw className="w-2.5 h-2.5 animate-spin" />
-                Auto-scanning
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Automatically scans company career URLs and discovers Greenhouse,
-            Comeet, Ashby, Lever, Workable, and JSON-LD job boards every 6 hours.
-          </p>
-          {(syncMessage || syncState.lastJobsMessage) && (
-            <p className="text-xs font-medium text-blue-700 mt-1.5">
-              {syncMessage ||
-                `${syncState.lastJobsMessage} (${
-                  syncState.lastJobsSyncAt
-                    ? new Date(syncState.lastJobsSyncAt).toLocaleString()
-                    : ""
-                })`}
-            </p>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={handleSyncAll}
-          disabled={syncing || syncState.jobsSyncing}
-          className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:border-blue-500 hover:text-blue-600 disabled:opacity-60 shrink-0"
-        >
-          <RefreshCw
-            className={`w-3.5 h-3.5 ${
-              syncing || syncState.jobsSyncing ? "animate-spin" : ""
-            }`}
-          />
-          {syncing || syncState.jobsSyncing ? "Scanning..." : "Force Refresh"}
-        </button>
-      </div>
 
       {/* Filters */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
@@ -284,6 +216,12 @@ export function JobsBoard({
                       <>
                         <span>•</span>
                         <span>{job.department}</span>
+                      </>
+                    )}
+                    {jobDateLabel(job.postedAt, job.firstSeenAt) && (
+                      <>
+                        <span>•</span>
+                        <span>{jobDateLabel(job.postedAt, job.firstSeenAt)}</span>
                       </>
                     )}
                     <span>•</span>

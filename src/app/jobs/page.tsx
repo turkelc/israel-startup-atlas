@@ -12,10 +12,6 @@ export default async function JobsPage() {
         <h1 className="text-xl font-bold text-slate-900">
           Israel Startup Open Jobs
         </h1>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Live roles aggregated directly from startup Greenhouse, Lever, Ashby,
-          and Comeet career APIs.
-        </p>
       </div>
 
       <JobsBoard

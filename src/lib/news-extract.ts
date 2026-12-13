@@ -19,12 +19,12 @@ const SECTORS = [
 ];
 
 // Cheap pre-filter so obviously unrelated headlines never cost a model call.
-const DEAL_HINT = /\b(raise[sd]?|funding|series [a-h]|seed|pre-seed|valuation|valued|unicorn|acquir\w*|buys|bought|merger|takeover|investment)\b|גיוס|רכישה|נרכש/i;
+const DEAL_HINT = /\b(raise[sd]?|funding|series [a-h]|seed|pre-seed|valuation|valued|unicorn|acquir\w*|buys|bought|merger|takeover|investment|ipo|goes public|went public|debut\w*|listing|nasdaq|nyse|tase)\b|גיוס|רכישה|נרכש|הנפקה/i;
 
 interface Extracted {
   i: number;
   is_deal: boolean;
-  kind: "funding" | "acquisition";
+  kind: "funding" | "acquisition" | "ipo";
   company: string;
   acquirer?: string | null;
   amount_musd?: number | null;
@@ -44,7 +44,7 @@ const SCHEMA = {
     properties: {
       i: { type: "INTEGER" },
       is_deal: { type: "BOOLEAN" },
-      kind: { type: "STRING", enum: ["funding", "acquisition"] },
+      kind: { type: "STRING", enum: ["funding", "acquisition", "ipo"] },
       company: { type: "STRING" },
       acquirer: { type: "STRING", nullable: true },
       amount_musd: { type: "NUMBER", nullable: true },
@@ -61,9 +61,11 @@ const SCHEMA = {
 };
 
 const PROMPT = (list: string) => `You turn news headlines into startup deal records for a database of Israeli tech.
-Return one object per headline that reports a COMPLETED funding round or acquisition where the startup or acquired company is Israeli or Israeli-founded.
+Return one object per headline that reports a COMPLETED funding round, acquisition or IPO where the startup, acquired or listed company is Israeli or Israeli-founded.
+kind: "funding" for a round, "acquisition" for a purchase, "ipo" only when the shares have actually started trading (priced and listed, first trading day). An IPO filing, plan, "considering", "preparing" or confidential submission is not a deal.
 Set is_deal=false (or omit) for: fund launches by VCs, grants, government programs, rumours or "in talks", IPO plans, layoffs, product news, market reports, opinion.
-"company" is the startup that raised money or was acquired, never the investor or buyer.
+"company" is the startup that raised money, was acquired or listed, never the investor or buyer.
+"acquirer": for an acquisition, the buyer. For an IPO, the exchange and ticker as "EXCHANGE: TICKER" (e.g. "NASDAQ: XYZ", "TASE: ABC"); use only the exchange if the ticker is not stated. "amount_musd" for an IPO is the money raised in the offering; "valuation_musd" is the company's market value at the IPO price.
 Amounts, valuations and totals are in millions of USD as numbers (1.2 billion -> 1200); null if the headline does not state them. Do not guess.
 "round": Pre-Seed, Seed, Series A..H, Growth, Extension, or null. Put lead investors in lead_investors and the rest in investors.
 "description": what the company does, under 12 words. "i" is the headline index.
@@ -132,7 +134,7 @@ export async function extractPendingSignals(limit = 60) {
         .update(newsSignals)
         .set({
           extractedAt: now,
-          signalType: d ? (d.kind === "acquisition" ? "Acquisition" : "Funding") : "Ecosystem",
+          signalType: d ? (d.kind === "acquisition" ? "Acquisition" : d.kind === "ipo" ? "IPO" : "Funding") : "Ecosystem",
           matchedCompanyId: matched,
           detectedAmountUsd: d ? M(d.amount_musd) : null,
         })

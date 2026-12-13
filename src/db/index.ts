@@ -159,6 +159,10 @@ function initializeTables(sqlite: Database.Database) {
   addColumn("companies", "website_checked_at", "TEXT");
   addColumn("companies", "history_checked_at", "TEXT");
   addColumn("companies", "hidden_reason", "TEXT");
+  addColumn("job_postings", "first_seen_at", "TEXT");
+  // Same backfill as data/migrate-2026-12-13.sql; matches nothing once every row has a value.
+  sqlite.exec(`UPDATE job_postings SET first_seen_at = synced_at WHERE first_seen_at IS NULL;`);
+  addColumn("acquisitions", "exit_type", "TEXT NOT NULL DEFAULT 'Acquisition'");
   addColumn("investors", "portfolio_url", "TEXT");
   addColumn("investors", "is_israeli_fund", "INTEGER NOT NULL DEFAULT 0");
   addColumn("investors", "israel_only", "INTEGER NOT NULL DEFAULT 0");

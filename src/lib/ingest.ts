@@ -7,8 +7,10 @@
  * (total funding, latest valuation, last round, status) are always recomputed
  * from events by recomputeCompany(), so a figure is never detached from its source.
  */
+export { investorKey, investorDisplayName, INVESTOR_DISPLAY_NAMES } from "./investor-key";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
+import { investorDisplayName, investorKey } from "./investor-key";
 import {
   companies,
   investors,
@@ -19,7 +21,7 @@ import {
 import { slugify } from "./format";
 
 export interface DealEvent {
-  kind: "funding" | "acquisition";
+  kind: "funding" | "acquisition" | "ipo";
   companyName: string;
   companyWebsite?: string | null;
   tagline?: string | null;
@@ -32,7 +34,7 @@ export interface DealEvent {
   reportedTotalUsd?: number | null; // "has raised $X to date", as the source states it
   leadInvestors?: string[];
   otherInvestors?: string[];
-  acquirerName?: string | null;
+  acquirerName?: string | null; // for an IPO: the exchange and ticker, e.g. "NASDAQ: XYZ"
   notes?: string | null;
   summary?: string | null;
   sourceUrl: string;
@@ -123,11 +125,15 @@ async function resolveInvestor(name: string, sector: string) {
   if (!slug) return null;
   const [found] = await db.select().from(investors).where(eq(investors.slug, slug));
   if (found) return found;
+  const key = investorKey(name);
+  const same = (await db.select().from(investors)).find((i) => investorKey(i.name) === key);
+  if (same) return same;
+  const display = investorDisplayName(name);
   const [created] = await db
     .insert(investors)
     .values({
-      slug,
-      name: name.trim(),
+      slug: slugify(display) || slug,
+      name: display,
       type: /^[A-Z][a-z]+ [A-Z][a-z]+$/.test(name.trim()) ? "Angel / Syndicate" : "VC",
       hqCountry: "—",
       focusSectors: JSON.stringify([sector]),
@@ -156,7 +162,7 @@ export async function ingestEvent(e: DealEvent): Promise<IngestResult> {
   if (!e.companyName?.trim()) return { status: "skipped", reason: "no company name" };
   if (!e.sourceUrl) return { status: "skipped", reason: "no source URL" };
   if (!/^\d{4}-\d{2}/.test(e.announcedDate || "")) return { status: "skipped", reason: "no date" };
-  return e.kind === "acquisition" ? ingestExit(e) : ingestRound(e);
+  return e.kind === "acquisition" || e.kind === "ipo" ? ingestExit(e) : ingestRound(e);
 }
 
 async function ingestRound(e: DealEvent): Promise<IngestResult> {
@@ -233,7 +239,8 @@ async function ingestRound(e: DealEvent): Promise<IngestResult> {
 }
 
 async function ingestExit(e: DealEvent): Promise<IngestResult> {
-  const acquirer = (e.acquirerName || "").trim();
+  const isIpo = e.kind === "ipo";
+  const acquirer = (e.acquirerName || "").trim() || (isIpo ? "Public listing" : "");
   if (!acquirer) return { status: "skipped", reason: "no acquirer" };
   const { company, created } = await resolveCompany({
     name: e.companyName,
@@ -244,12 +251,15 @@ async function ingestExit(e: DealEvent): Promise<IngestResult> {
     origin: "event",
   });
 
+  // An exit's price is the company's value (it feeds valuation and exit totals): for an IPO that is the
+  // valuation at the offering price, not the amount raised.
+  const price = isIpo ? e.postMoneyValuationUsd ?? null : e.amountUsd ?? null;
   const existing = await db.select().from(acquisitions).where(eq(acquisitions.targetCompanyId, company.id));
-  const dup = existing.find((a) => normalizeName(a.acquirerName) === normalizeName(acquirer));
+  const dup = existing.find((a) => (isIpo ? a.exitType === "IPO" : normalizeName(a.acquirerName) === normalizeName(acquirer)));
   if (dup) {
     await db
       .update(acquisitions)
-      .set({ priceUsd: dup.priceUsd ?? e.amountUsd ?? null, sourceUrl: dup.sourceUrl ?? e.sourceUrl, summary: dup.summary ?? e.summary ?? null })
+      .set({ priceUsd: dup.priceUsd ?? price, sourceUrl: dup.sourceUrl ?? e.sourceUrl, summary: dup.summary ?? e.summary ?? null })
       .where(eq(acquisitions.id, dup.id));
   } else {
     await db.insert(acquisitions).values({
@@ -257,8 +267,9 @@ async function ingestExit(e: DealEvent): Promise<IngestResult> {
       targetName: company.name,
       acquirerName: acquirer,
       announcedDate: e.announcedDate,
-      priceUsd: e.amountUsd ?? null,
-      dealStatus: "Announced",
+      priceUsd: price,
+      dealStatus: isIpo ? "Closed" : "Announced", // only completed IPOs are recorded
+      exitType: isIpo ? "IPO" : "Acquisition",
       summary: e.summary ?? null,
       sourceUrl: e.sourceUrl,
     });
@@ -324,11 +335,17 @@ export async function recomputeCompany(companyId: number) {
       totalFundingUsd,
       latestValuationUsd,
       valuationDate: useExit ? exit.announcedDate : valRound?.announcedDate ?? null,
-      valuationSource: useExit ? `Acquisition by ${exit.acquirerName}` : valRound ? roundLabel(valRound.roundType) : null,
+      valuationSource: useExit
+        ? exit.exitType === "IPO"
+          ? `IPO (${exit.acquirerName})`
+          : `Acquisition by ${exit.acquirerName}`
+        : valRound
+          ? roundLabel(valRound.roundType)
+          : null,
       lastRoundType: rounds[0]?.roundType ?? null,
       lastRoundDate: rounds[0]?.announcedDate ?? null,
       isUnicorn: !exit && latestValuationUsd && latestValuationUsd >= 1_000_000_000 ? 1 : 0,
-      status: exit ? "Acquired" : "Active",
+      status: exit ? (exit.exitType === "IPO" ? "Public" : "Acquired") : "Active",
       updatedAt: new Date().toISOString(),
     })
     .where(eq(companies.id, companyId));
