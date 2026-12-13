@@ -278,6 +278,33 @@ var AtlasScoring = (function () {
     return points >= 4 ? "High" : points >= 2 ? "Medium" : "Low";
   }
 
+  /**
+   * All scores of one company from its observed inputs. ctx: { asOfMs, jobsAsOfMs }.
+   * The importer calls this with the inputs stored in a release to re-check every score.
+   */
+  /** The context scoreCompany needs, from a batch's batch_date and jobs_as_of (both ISO strings). */
+  function batchContext(batchDate, jobsAsOf) {
+    return { asOfMs: Date.parse(batchDate), jobsAsOfMs: Date.parse(jobsAsOf || batchDate) };
+  }
+
+  function scoreCompany(inp, rules, ctx) {
+    var scores = {};
+    Object.keys(rules.groups).forEach(function (key) {
+      var r = scoreGroups(rules.groups[key], inp, rules, ctx);
+      if (key !== "growth") {
+        var t = tierFor(r, inp, rules, ctx);
+        r.tier = t.tier;
+        r.tier_reason = t.reason;
+      } else {
+        r.tier = null;
+        r.tier_reason = null;
+      }
+      r.confidence = confidence(inp, r.coverage);
+      scores[key] = r;
+    });
+    return scores;
+  }
+
   // ---------------------------------------------------------------------------------------------------------
   // Batch
 
@@ -290,7 +317,8 @@ var AtlasScoring = (function () {
     var C = deps().Classify;
     var asOf = opts.asOf || source.generated_at;
     var asOfMs = Date.parse(asOf);
-    var ctx = { asOfMs: asOfMs, jobsAsOfMs: Date.parse((source.data_as_of && source.data_as_of.jobs_synced_at) || asOf) };
+    var jobsAsOf = (source.data_as_of && source.data_as_of.jobs_synced_at) || asOf;
+    var ctx = batchContext(asOf, jobsAsOf);
     var prepared = C.prepareRules(rules.classification);
 
     var roundsBy = {}, jobsBy = {};
@@ -307,21 +335,7 @@ var AtlasScoring = (function () {
         var classified = jobs.map(function (j) { return C.classifyJob(j, prepared); });
         allClassified = allClassified.concat(classified);
         var inp = buildCompanyInputs(c, roundsBy[c.id] || [], jobs, classified, rules, asOfMs);
-        var scores = {};
-        Object.keys(rules.groups).forEach(function (key) {
-          var r = scoreGroups(rules.groups[key], inp, rules, ctx);
-          if (key !== "growth") {
-            var t = tierFor(r, inp, rules, ctx);
-            r.tier = t.tier;
-            r.tier_reason = t.reason;
-          } else {
-            r.tier = null;
-            r.tier_reason = null;
-          }
-          r.confidence = confidence(inp, r.coverage);
-          scores[key] = r;
-        });
-        return { company_id: c.id, slug: c.slug, name: c.name, inputs: inp, scores: scores };
+        return { company_id: c.id, slug: c.slug, name: c.name, inputs: inp, scores: scoreCompany(inp, rules, ctx) };
       });
 
     // Display percentiles only (never an input).
@@ -339,6 +353,7 @@ var AtlasScoring = (function () {
     return {
       rules_version: rules.version,
       batch_date: asOf,
+      jobs_as_of: jobsAsOf,
       population_size: companies.length,
       source_hash: source.hash,
       classification: C.classificationStats(allClassified),
@@ -435,7 +450,7 @@ var AtlasScoring = (function () {
 
   return {
     logNorm: logNorm, recency: recency, monthsBetween: monthsBetween, parseDate: parseDate,
-    buildCompanyInputs: buildCompanyInputs, evalExpression: evalExpression, scoreGroups: scoreGroups,
+    buildCompanyInputs: buildCompanyInputs, evalExpression: evalExpression, scoreGroups: scoreGroups, scoreCompany: scoreCompany, batchContext: batchContext,
     scoreBatch: scoreBatch, compareBatches: compareBatches, validateRules: validateRules, KNOWN_SIGNALS: KNOWN_SIGNALS,
   };
 })();
