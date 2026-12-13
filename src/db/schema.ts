@@ -42,6 +42,8 @@ export const companies = sqliteTable("companies", {
   websiteCheckedAt: text("website_checked_at"),
   historyCheckedAt: text("history_checked_at"),
   hiddenReason: text("hidden_reason"),
+  taglineSource: text("tagline_source"), // URL the tagline was read from (official homepage)
+  sectorSource: text("sector_source"), // how the sector was set: "rules:<url>", "gemini:<url>", "event", "manual"
   updatedAt: text("updated_at").notNull(),
 });
 
@@ -59,6 +61,16 @@ export const investors = sqliteTable("investors", {
   israelOnly: integer("israel_only").notNull().default(0),
   lastCrawledAt: text("last_crawled_at"),
   crawlStatus: text("crawl_status"),
+});
+
+// Other names an investor is known under. Merged-away names keep resolving to the kept investor, and a company
+// and its venture arm are only joined through a row here (approved by hand, never automatic).
+export const investorAliases = sqliteTable("investor_aliases", {
+  aliasKey: text("alias_key").primaryKey(), // aliasKey(name): lowercased, normalized
+  aliasName: text("alias_name").notNull(),
+  investorId: integer("investor_id").notNull().references(() => investors.id, { onDelete: "cascade" }),
+  reason: text("reason").notNull(), // e.g. "merge 2026-12-13", "approved company + venture arm"
+  createdAt: text("created_at").notNull(),
 });
 
 // Companies listed on a fund's own portfolio page (separate from round participation).

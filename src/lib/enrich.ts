@@ -35,6 +35,9 @@ const SECTOR_WORDS: Record<string, RegExp> = {
   "Climate & Energy": /energy|climate|food|sustainab|power/,
   "AdTech & MarTech": /marketing|brand|advertis|sales|campaign/,
   "SaaS & Productivity": /workflow|team|automat|platform/,
+  "Real Estate & Travel": /real estate|propert|construction|travel|hotel|hospitality|rental/,
+  "Mobility & Automotive": /vehicle|automotive|mobility|fleet|logistic|freight|transport/,
+  "Food & AgTech": /food|agri|farm|crop|dairy|protein/,
 };
 
 const IL_PATTERNS: [RegExp, string][] = [

@@ -195,6 +195,17 @@ function initializeTables(sqlite: Database.Database) {
   addColumn("round_investors", "source_count", "INTEGER");
   addColumn("round_investors", "source_urls", "TEXT");
   sqlite.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);");
+  addColumn("companies", "tagline_source", "TEXT");
+  addColumn("companies", "sector_source", "TEXT");
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS investor_aliases (
+      alias_key TEXT PRIMARY KEY,
+      alias_name TEXT NOT NULL,
+      investor_id INTEGER NOT NULL REFERENCES investors(id) ON DELETE CASCADE,
+      reason TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+  `);
   // Job "titles" that were button texts (View position, More info, Details →, 0 Positions, ...)
   sqlite.exec(`DELETE FROM job_postings WHERE ats_provider = 'web' AND (
     lower(title) GLOB 'view*' OR lower(title) GLOB 'see *' OR lower(title) GLOB 'read*' OR lower(title) GLOB 'more*'

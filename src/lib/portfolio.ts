@@ -18,6 +18,7 @@ import { siteIsraelEvidence, findWebsite, domainCandidates } from "./enrich";
 import { geminiJson, hasGemini } from "./gemini";
 import { domainOf, normalizeName, resolveCompany } from "./ingest";
 import { slugify } from "./format";
+import { describesCompany, pageIdentityText } from "./describe";
 
 const NOT_COMPANIES =
   /linkedin|twitter|x\.com|facebook|instagram|youtube|medium\.com|crunchbase|github|google|apple\.com|wix|webflow|wordpress|hubspot|calendly|typeform|vimeo|spotify|podcasts|substack|bit\.ly|t\.co|glassdoor|angel\.co|wellfound|f6s|cookiebot|onetrust|gstatic|cloudflare|jsdelivr|schema\.org|w3\.org|apps\.apple|play\.google/;
@@ -332,6 +333,18 @@ export async function crawlFund(investorId: number, log: (s: string) => void = (
           if (!site) return void skipped++; // not remembered: often a passing timeout
           const realDomain = domainOf(site.finalUrl) || domain;
           company = byDomain.get(realDomain);
+          if (!company && cand.name) {
+            // The site must name the company. A link that lands on an acquirer ("Avalor" -> zscaler.com), a news
+            // article or a taken-over domain describes someone else; checked against the site's own homepage text
+            // (title, site name, description), not the domain, which can be taken over and still carry the name.
+            const isRoot = new URL(site.finalUrl).pathname.replace(/\/+$/, "") === "";
+            const home = isRoot ? site : await fetchHtml(`https://${realDomain}`, 10000);
+            if (!home) return void skipped++; // not remembered: often a passing timeout
+            if (!describesCompany(cand.name, realDomain, pageIdentityText(home.html), { requireText: true })) {
+              await remember(original, `site does not name the company (${realDomain})`);
+              return void skipped++;
+            }
+          }
           if (!company) {
             const israel =
               (await siteIsraelEvidence(site.finalUrl, site.html)) ??

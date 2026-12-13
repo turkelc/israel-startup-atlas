@@ -7,16 +7,19 @@
  * (total funding, latest valuation, last round, status) are always recomputed
  * from events by recomputeCompany(), so a figure is never detached from its source.
  */
-export { investorKey, investorDisplayName, INVESTOR_DISPLAY_NAMES } from "./investor-key";
+export { investorKey, investorDisplayName, INVESTOR_DISPLAY_NAMES, classifyInvestor, aliasKey } from "./investor-key";
+import { normalizeRoundType, normRoundType, sameRoundKind, withReportedAs } from "./round-type";
+export { normalizeRoundType, normRoundType, sameRoundKind } from "./round-type";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { investorDisplayName, investorKey } from "./investor-key";
+import { aliasKey, classifyInvestor, investorDisplayName, investorKey } from "./investor-key";
 import {
   companies,
   investors,
   fundingRounds,
   roundInvestors,
   acquisitions,
+  investorAliases,
 } from "@/db/schema";
 import { slugify } from "./format";
 
@@ -125,6 +128,12 @@ async function resolveInvestor(name: string, sector: string) {
   if (!slug) return null;
   const [found] = await db.select().from(investors).where(eq(investors.slug, slug));
   if (found) return found;
+  // A name merged into another investor (or an approved company -> venture arm link) resolves to that investor.
+  const [alias] = await db.select().from(investorAliases).where(eq(investorAliases.aliasKey, aliasKey(name)));
+  if (alias) {
+    const [aliased] = await db.select().from(investors).where(eq(investors.id, alias.investorId));
+    if (aliased) return aliased;
+  }
   const key = investorKey(name);
   const same = (await db.select().from(investors)).find((i) => investorKey(i.name) === key);
   if (same) return same;
@@ -134,7 +143,7 @@ async function resolveInvestor(name: string, sector: string) {
     .values({
       slug: slugify(display) || slug,
       name: display,
-      type: /^[A-Z][a-z]+ [A-Z][a-z]+$/.test(name.trim()) ? "Angel / Syndicate" : "VC",
+      type: classifyInvestor(display),
       hqCountry: "—",
       focusSectors: JSON.stringify([sector]),
     })
@@ -205,13 +214,13 @@ async function ingestRound(e: DealEvent): Promise<IngestResult> {
       .insert(fundingRounds)
       .values({
         companyId: company.id,
-        roundType: normRoundType(e.roundType),
+        roundType: normalizeRoundType(e.roundType).type,
         announcedDate: e.announcedDate,
         amountUsd: e.amountUsd ?? null,
         postMoneyValuationUsd: e.postMoneyValuationUsd ?? null,
         reportedTotalUsd: e.reportedTotalUsd ?? null,
         sourceUrl: e.sourceUrl,
-        notes: e.notes ?? null,
+        notes: withReportedAs(e.notes, normalizeRoundType(e.roundType).original),
         createdAt: new Date().toISOString(),
       })
       .returning({ id: fundingRounds.id });
@@ -286,32 +295,6 @@ function roundLabel(t: string) {
 }
 
 /** Recompute every company-level number from its events. */
-/** "series a" -> "Series A", "seed" -> "Seed", "Series C Extension" -> "Series C extension" */
-export function normRoundType(t?: string | null): string {
-  const s = (t ?? "").trim();
-  if (!s) return "Undisclosed";
-  return s
-    .toLowerCase()
-    .replace(/\b(series|seed|pre-seed|growth|venture|strategic|undisclosed|two|expanded)\b/g, (w) => (w === "pre-seed" ? "Pre-Seed" : w[0].toUpperCase() + w.slice(1)))
-    .replace(/\b(series|Series) ([a-z])(\d?)\b/g, (_, a, l, d) => `Series ${l.toUpperCase()}${d}`)
-    .replace(/^./, (c) => c.toUpperCase());
-}
-
-/**
- * Could two rounds stored close together be the same round? Not when both name a different stage
- * (a $12M Seed and a $15M Series A announced together are two rounds). Same stage, an undisclosed
- * type or a combined label ("Seed and Series A") count as the same round.
- */
-export function sameRoundKind(a?: string | null, b?: string | null): boolean {
-  const n = (t?: string | null) => (t ?? "").toLowerCase().trim();
-  const x = n(a), y = n(b);
-  const loose = (t: string) => !t || t === "undisclosed" || /\band\b|\+|two rounds|expanded|venture|growth|strategic/.test(t);
-  if (loose(x) || loose(y)) return true;
-  const base = (t: string) =>
-    t.replace(/pre-seed/, "seed").replace(/\b(extension|ext\.?|expanded|round|funding)\b/g, "").replace(/(series [a-z])[-\s]?\d+$/, "$1").replace(/(series [a-z])\d$/, "$1").trim();
-  return base(x) === base(y);
-}
-
 export async function recomputeCompany(companyId: number) {
   const rounds = (await db.select().from(fundingRounds).where(eq(fundingRounds.companyId, companyId))).sort((a, b) =>
     b.announcedDate.localeCompare(a.announcedDate)

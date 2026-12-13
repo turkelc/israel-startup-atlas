@@ -29,6 +29,13 @@ function mainSectors(sectors: (string | null | undefined)[], fallback: string[])
 
 export const OVERVIEW_YEAR = "2026";
 
+/**
+ * The one definition of a job opening used by every page: a job of a visible (not hidden) company.
+ * An Israeli job opening is such a job whose stored location identifies Israel (is_israel = 1).
+ */
+import { visibleJobs, israeliJobCount } from "./job-count";
+export { visibleJobs, israeliJobCount };
+
 export async function getEcosystemOverview() {
   await ensureSeeded();
   void triggerAutoSyncIfStale();
@@ -43,7 +50,7 @@ export async function getEcosystemOverview() {
     .select()
     .from(acquisitions)
     .orderBy(desc(acquisitions.announcedDate));
-  const allJobs = await db.select().from(jobPostings);
+  const allJobs = visibleJobs(await db.select().from(jobPostings), new Set(allCompanies.map((c) => c.id)));
   const allSignals = await db
     .select()
     .from(newsSignals)
@@ -176,7 +183,7 @@ export async function getEcosystemOverview() {
     .sort((a, b) => (b.latestValuationUsd ?? 0) - (a.latestValuationUsd ?? 0))
     .slice(0, 8);
 
-  const israelJobsCount = allJobs.filter((j) => j.isIsrael === 1).length;
+  const israelJobsCount = israeliJobCount(allJobs);
 
   return {
     metrics: {
@@ -666,7 +673,8 @@ export async function queryJobs(filters: {
   const allCompanies = (await db.select().from(companies)).filter((c) => !c.hiddenReason);
   const compMap = new Map(allCompanies.map((c) => [c.id, c]));
 
-  let jobs = allJobs.filter((j) => compMap.has(j.companyId)).map((j) => {
+  const countable = visibleJobs(allJobs, new Set(compMap.keys()));
+  let jobs = countable.map((j) => {
     const comp = compMap.get(j.companyId);
     return {
       ...j,
@@ -709,8 +717,8 @@ export async function queryJobs(filters: {
 
   return {
     jobs,
-    totalCount: allJobs.length,
-    israelCount: allJobs.filter((j) => j.isIsrael === 1).length,
+    totalCount: countable.length,
+    israelCount: israeliJobCount(countable),
     atsEnabledCompanies,
     sectors: Array.from(new Set(allCompanies.map((c) => c.sector))).sort(),
     syncState,

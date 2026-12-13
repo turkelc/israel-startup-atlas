@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { companies, jobPostings, syncLogs } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
-import { isIsraelLocation } from "./format";
+import { isIsraelLocation, israelPlaceIn } from "./format";
 import { stripTrackingParams } from "./url-clean";
 
 export interface NormalizedJob {
@@ -253,8 +253,8 @@ export async function fetchComeetHostedPage(url: string): Promise<{
       externalId: `comeet-link-${idx}-${abs.slice(-24)}`,
       title: text,
       department: null,
-      location: "Israel / Global",
-      isIsrael: true,
+      location: "Unspecified", // the link carries no location; never a default
+      isIsrael: false,
       atsProvider: "comeet",
       applyUrl: abs,
       postedAt: null,
@@ -450,17 +450,17 @@ function extractJsonLdAndHtmlJobs(html: string, baseUrl: string): NormalizedJob[
     if (seenUrls.has(absUrl)) return;
     seenUrls.add(absUrl);
 
+    // Store only a location the card itself names; never a default city or a placeholder.
     const parentText = $(el).parent().text().replace(/\s+/g, " ").trim();
-    const location = isIsraelLocation(parentText)
-      ? "Tel Aviv, Israel"
-      : "Israel / Remote";
+    const place = israelPlaceIn(parentText) ?? israelPlaceIn(rawText);
+    const location = place ? (place === "Israel" ? "Israel" : `${place}, Israel`) : "Unspecified";
 
     jobs.push({
       externalId: `web-${idx}-${Buffer.from(absUrl).toString("base64").slice(0, 18)}`,
       title: rawText,
       department: null,
       location,
-      isIsrael: isIsraelLocation(parentText) || isIsraelLocation(rawText),
+      isIsrael: place !== null,
       atsProvider: "web",
       applyUrl: absUrl,
       postedAt: null,
@@ -858,8 +858,9 @@ export async function syncCompanyJobs(
 export async function syncAllCompanyJobs() {
   await ensureSeeded();
   const allCompanies = await db.select().from(companies);
+  // An unverified website may belong to someone else (e.g. the acquirer): its career page is not scanned.
   const targets = allCompanies.filter((c) =>
-    Boolean(c.atsProvider || c.atsBoardToken || c.careersUrl || c.website)
+    c.websiteStatus !== "unverified" && Boolean(c.atsProvider || c.atsBoardToken || c.careersUrl || c.website)
   );
 
   // Run in batches of 5 to avoid overwhelming outbound connections
