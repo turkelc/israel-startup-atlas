@@ -3,7 +3,8 @@
  *  1. Websites that belong to another company: the cached homepage (data/cache/homepage-descriptions.json, from
  *     scripts/dq-sectors.ts) doesn't name the company or redirects to another site. Mostly portfolio companies
  *     whose link now lands on the acquirer. The website is kept but marked "unverified", the logo taken from it is
- *     dropped, and Israel evidence read from that site is cleared (evidence from the fund's portfolio stays).
+ *     dropped, and the tagline and Israel evidence read from that site are cleared (fund evidence stays).
+ *     Also the sites listed by hand in WRONG_WEBSITES (src/db/overrides.ts), which still name the company.
  *     Jobs and job-board settings found on that site belong to the other company and are removed (the job sync
  *     no longer scans unverified sites). No new website is set: only a certain one may replace it, by hand in
  *     src/db/overrides.ts.
@@ -19,6 +20,7 @@ import { db, isRemote } from "@/db";
 import { companies, fundingRounds, investorPortfolio, jobPostings, acquisitions, newsSignals } from "@/db/schema";
 import { describesCompany, type HomepageDescription } from "@/lib/describe";
 import { applyWebsiteOverrides } from "@/lib/enrich";
+import { WRONG_WEBSITES } from "@/db/overrides";
 
 const CACHE = "data/cache/homepage-descriptions.json";
 const DUPLICATES: [keep: string, dup: string][] = [["Elio", "Elio Labs"]];
@@ -33,14 +35,17 @@ const DUPLICATES: [keep: string, dup: string][] = [["Elio", "Elio Labs"]];
   console.log("== Websites that belong to another company ==");
   const wrong = visible.filter((c) => {
     const d = c.website ? cache[c.website] : undefined;
-    if (!d || c.websiteStatus === "manual") return false;
+    if (c.websiteStatus === "manual") return false;
+    if (WRONG_WEBSITES[c.name]) return true; // checked by hand (src/db/overrides.ts)
+    if (!d) return false;
     return d.status === "other_domain" || Boolean(d.text && !describesCompany(c.name, c.website, d.text));
   });
   for (const c of wrong) {
     const siteEvidence = c.israelEvidence && !c.israelEvidence.startsWith("Israel-focused fund");
     const jobs = await db.select().from(jobPostings).where(eq(jobPostings.companyId, c.id));
+    const taglineNote = c.taglineSource ? `, tagline cleared ("${c.tagline.slice(0, 40)}…")` : "";
     const jobNote = jobs.length ? `, ${jobs.length} jobs removed (${jobs.filter((j) => j.isIsrael === 1).length} Israeli)` : "";
-    console.log(`  ${c.name.padEnd(18)} ${c.website.padEnd(38)} logo ${c.logoUrl ? "dropped" : "-"}${jobNote}${siteEvidence ? `, evidence cleared ("${c.israelEvidence}")` : ""}`);
+    console.log(`  ${c.name.padEnd(18)} ${c.website.padEnd(38)} logo ${c.logoUrl ? "dropped" : "-"}${jobNote}${taglineNote}${siteEvidence ? `, evidence cleared ("${c.israelEvidence}")` : ""}`);
     if (apply) {
       await db.delete(jobPostings).where(eq(jobPostings.companyId, c.id));
       await db
@@ -54,6 +59,7 @@ const DUPLICATES: [keep: string, dup: string][] = [["Elio", "Elio Labs"]];
           atsComeetToken: null,
           careersUrl: null,
           ...(siteEvidence ? { israelEvidence: null } : {}),
+          ...(c.taglineSource ? { tagline: "", taglineSource: null } : {}), // read from that site
           websiteCheckedAt: new Date().toISOString(),
         })
         .where(eq(companies.id, c.id));

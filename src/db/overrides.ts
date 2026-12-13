@@ -12,6 +12,18 @@ export const WEBSITE_OVERRIDES: Record<string, string> = {
 export const SECTOR_OVERRIDES: Record<string, string> = {
   ControlMonkey: "Cloud & Infra", // infrastructure-as-code automation; its homepage leads with "cyber resilience"
   Cubic: "Mobility & Automotive", // freight forwarder; the taxonomy's closest fit for logistics
+  LeanCon: "Real Estate & Travel", // construction planning
+};
+
+// Websites that still name the company but no longer belong to it (checked by hand, 13 Dec 2026): the page is
+// the acquirer's or successor's, or the domain was taken over. scripts/dq-websites.ts marks them unverified and
+// drops what was read from them; scripts/dq-sectors.ts does not use their text.
+export const WRONG_WEBSITES: Record<string, string> = {
+  Nipendo: "homepage is PayEm's (acquirer)",
+  Nexar: "homepage is Empiric Earth's (\"Nexar and Nauto are now Empiric Earth\")",
+  Oribi: "domain taken over by an online-casino site",
+  Neura: "domain taken over by a gambling site",
+  Joinhouse: "domain taken over by an unrelated blog",
 };
 
 // Investor names approved as one firm although the merge key keeps them apart (13 Dec 2026).

@@ -335,11 +335,12 @@ export async function crawlFund(investorId: number, log: (s: string) => void = (
           company = byDomain.get(realDomain);
           if (!company && cand.name) {
             // The site must name the company. A link that lands on an acquirer ("Avalor" -> zscaler.com), a news
-            // article or a parked domain describes someone else; checked against the site's own homepage.
+            // article or a taken-over domain describes someone else; checked against the site's own homepage text
+            // (title, site name, description), not the domain, which can be taken over and still carry the name.
             const isRoot = new URL(site.finalUrl).pathname.replace(/\/+$/, "") === "";
             const home = isRoot ? site : await fetchHtml(`https://${realDomain}`, 10000);
             if (!home) return void skipped++; // not remembered: often a passing timeout
-            if (!describesCompany(cand.name, realDomain, pageIdentityText(home.html))) {
+            if (!describesCompany(cand.name, realDomain, pageIdentityText(home.html), { requireText: true })) {
               await remember(original, `site does not name the company (${realDomain})`);
               return void skipped++;
             }

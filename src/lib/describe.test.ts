@@ -19,3 +19,10 @@ test("meta description and identity text", () => {
   assert.deepEqual(metaDescription(html), { text: "Acme builds warehouse robots for retailers.", titleOnly: false });
   assert.match(pageIdentityText(html), /Acme \| Robots Acme builds/);
 });
+
+test("requireText: a taken-over domain that only carries the name in its URL does not pass", () => {
+  const casino = "Best Online Casinos in Canada: Top Sites Compared";
+  assert.equal(describesCompany("Oribi", "https://oribi.io", casino), true);
+  assert.equal(describesCompany("Oribi", "https://oribi.io", casino, { requireText: true }), false);
+  assert.equal(describesCompany("Legit", "https://legitsecurity.com", "Legit Security | ASPM", { requireText: true }), true);
+});

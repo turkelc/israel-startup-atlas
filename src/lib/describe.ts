@@ -73,11 +73,12 @@ export function sectorFromDescription(d: HomepageDescription): SectorMatch | nul
  * must appear in the domain or in the description. Catches a website that points to an acquirer
  * ("Avalor" -> zscaler.com) or to an unrelated site.
  */
-export function describesCompany(name: string, website: string, text: string): boolean {
+export function describesCompany(name: string, website: string, text: string, opts: { requireText?: boolean } = {}): boolean {
   const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]/g, "");
   const words = name.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !["the", "labs", "health", "security", "technologies"].includes(w));
   const tokens = [norm(name), ...words.map(norm)].filter((t) => t.length >= 3);
-  const hay = [norm(host(website)), norm(text)];
+  // requireText: the name must be in the page itself; a domain can be taken over and still carry the name.
+  const hay = opts.requireText ? [norm(text)] : [norm(host(website)), norm(text)];
   return tokens.some((t) => hay.some((h) => h.includes(t)));
 }
 

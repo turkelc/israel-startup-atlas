@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { db, isRemote } from "@/db";
 import { companies } from "@/db/schema";
-import { SECTOR_OVERRIDES } from "@/db/overrides";
+import { SECTOR_OVERRIDES, WRONG_WEBSITES } from "@/db/overrides";
 import { homepageDescription, sectorFromDescription, describesCompany, type HomepageDescription } from "@/lib/describe";
 import { SECTORS } from "@/lib/sectors";
 import { geminiJson, hasGemini } from "@/lib/gemini";
@@ -108,7 +108,9 @@ ${JSON.stringify(batch)}`;
     const cached = c.website ? cache[c.website] : undefined;
     // A homepage that doesn't name the company (e.g. the website points to its acquirer) is not used.
     const d: HomepageDescription | undefined =
-      cached?.text && !describesCompany(c.name, c.website!, cached.text) ? { ...cached, status: "other_domain", text: null } : cached;
+      cached?.text && (WRONG_WEBSITES[c.name] || !describesCompany(c.name, c.website!, cached.text))
+        ? { ...cached, status: "other_domain", text: null }
+        : cached;
     return { c, d, m: d ? sectorFromDescription(d) : null };
   });
   const high = rows.filter((r) => r.m?.confidence === "high");
