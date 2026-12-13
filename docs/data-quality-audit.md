@@ -616,7 +616,7 @@ label (never by local id). Tested end to end through `turso db shell` against a 
 (investors, round links, fund listings, aliases, companies, rounds, jobs; only the hidden Elio Labs record and
 Elio's not-yet-fetched logo differ), and a second run of every fix file changes nothing. Every fix file has three sections: 1. preview (read-only), 2. apply (one transaction), 3. check.
 
-**Schema change, listed separately (apply before merging):** `data/migrate-2026-12-13-dq.sql`
+**Schema change, listed separately (apply before merging):** `data/migrations/2026-12-13-dq/migrate-2026-12-13-dq.sql`
 1. `CREATE TABLE investor_aliases (...)`
 2. `ALTER TABLE companies ADD COLUMN tagline_source TEXT`
 3. `ALTER TABLE companies ADD COLUMN sector_source TEXT`
@@ -625,14 +625,14 @@ Elio's not-yet-fetched logo differ), and a second run of every fix file changes 
 
 | File | What it does |
 |---|---|
-| `data/preview-2026-12-13-dq.sql` | all preview queries, read-only |
-| `data/fix-2026-12-13-dq-1-investors.sql` | 35 merges (22 by key, 13 approved spellings), 52 aliases, type changes; the 15 approved company → arm names only get their alias row (already merged) |
-| `data/fix-2026-12-13-dq-2-rounds.sql` | 15 stage labels ("Reported as: …" in notes), combined-round spellings in any case, last round type and valuation source recomputed as `recomputeCompany()` does |
-| `data/fix-2026-12-13-dq-3-jobs.sql` | invented web / Comeet locations → "Unspecified"; `is_israel` from the fixed rule for every known location string |
-| `data/fix-2026-12-13-dq-4-websites.sql` | the 19 websites of other companies (unverified, no logo, no jobs or boards from them, site evidence cleared); Elio / Elio Labs |
-| `data/fix-2026-12-13-dq-4-websites.sql` (cont.) | plus 5 sites checked by hand (`WRONG_WEBSITES`): Nipendo (PayEm), Nexar (Empiric Earth), Oribi, Neura, Joinhouse (domains taken over); their homepage taglines are cleared |
-| `data/fix-2026-12-13-dq-5-sectors.sql` | 70 rule sectors + 3 manual overrides (ControlMonkey, Cubic, LeanCon), 310 homepage taglines, by domain, only where still "Other" / empty |
-| `data/fix-2026-12-13-dq-6-sectors-gemini.sql` | 153 approved Gemini sectors, by domain, only where still "Other" |
+| `data/migrations/2026-12-13-dq/preview-2026-12-13-dq.sql` | all preview queries, read-only |
+| `data/migrations/2026-12-13-dq/fix-2026-12-13-dq-1-investors.sql` | 35 merges (22 by key, 13 approved spellings), 52 aliases, type changes; the 15 approved company → arm names only get their alias row (already merged) |
+| `data/migrations/2026-12-13-dq/fix-2026-12-13-dq-2-rounds.sql` | 15 stage labels ("Reported as: …" in notes), combined-round spellings in any case, last round type and valuation source recomputed as `recomputeCompany()` does |
+| `data/migrations/2026-12-13-dq/fix-2026-12-13-dq-3-jobs.sql` | invented web / Comeet locations → "Unspecified"; `is_israel` from the fixed rule for every known location string |
+| `data/migrations/2026-12-13-dq/fix-2026-12-13-dq-4-websites.sql` | the 19 websites of other companies (unverified, no logo, no jobs or boards from them, site evidence cleared); Elio / Elio Labs |
+| `data/migrations/2026-12-13-dq/fix-2026-12-13-dq-4-websites.sql` (cont.) | plus 5 sites checked by hand (`WRONG_WEBSITES`): Nipendo (PayEm), Nexar (Empiric Earth), Oribi, Neura, Joinhouse (domains taken over); their homepage taglines are cleared |
+| `data/migrations/2026-12-13-dq/fix-2026-12-13-dq-5-sectors.sql` | 70 rule sectors + 3 manual overrides (ControlMonkey, Cubic, LeanCon), 310 homepage taglines, by domain, only where still "Other" / empty |
+| `data/migrations/2026-12-13-dq/fix-2026-12-13-dq-6-sectors-gemini.sql` | 153 approved Gemini sectors, by domain, only where still "Other" |
 
 **Run order (checklist).** Expected numbers come from the end-to-end test on the local snapshot; Turso has
 more rows (e.g. 1,064 Israeli jobs instead of 843), so expect similar sizes, not the same values. Every fix file
@@ -654,31 +654,31 @@ stops at the first error with `Error: ...` and exit code 1, and nothing from its
    ```
    If the file is empty, does not end in `COMMIT;`, or the counts differ: stop (`turso auth login` if the shell
    asked for it) and repeat. Never use `--from-file`. `data/backups/` is gitignored.
-1. **Previews (read-only):** `turso db shell israel-startup-atlas < data/preview-2026-12-13-dq.sql`
+1. **Previews (read-only):** `turso db shell israel-startup-atlas < data/migrations/2026-12-13-dq/preview-2026-12-13-dq.sql`
    Expect: ~35 merge rows with alias_exists = 1 and final_exists = 1 (the 15 company → arm names already merged
    do not appear); types about Angel / Syndicate 450 · VC 680; the invented web locations (~1,200 rows); the US
    "IL" jobs; 24 companies with their current website and logo; Elio and Elio Labs; sector counts with "Other"
    largest. Errors here change nothing.
-2. **Schema:** `turso db shell israel-startup-atlas < data/migrate-2026-12-13-dq.sql`
+2. **Schema:** `turso db shell israel-startup-atlas < data/migrations/2026-12-13-dq/migrate-2026-12-13-dq.sql`
    Expect: empty results first, then `tagline_source`, `sector_source` and `investor_aliases`. "duplicate column
    name: tagline_source" means it already ran: check with the last two queries of the file and go on.
 3. **Merge the branch** (PR to `main`), wait until the Vercel deployment is Ready, and finish steps 4–9 before
    the nightly run at 01:17 UTC. If the build fails, Vercel keeps the old deployment; the new table and columns
    are unused by the old code, so nothing breaks. Do not run step 4 until the new code is live.
-4. `turso db shell israel-startup-atlas < data/fix-2026-12-13-dq-1-investors.sql`
+4. `turso db shell israel-startup-atlas < data/migrations/2026-12-13-dq/fix-2026-12-13-dq-1-investors.sql`
    Expect at the end: types Corporate VC ~74 · Unclassified ~163 · VC ~860, investors ~35 fewer than before,
    aliases 52, and a short list (possibly empty) of investors still typed "Angel / Syndicate", created after the
    local snapshot: note them for review.
-5. `turso db shell israel-startup-atlas < data/fix-2026-12-13-dq-2-rounds.sql`
+5. `turso db shell israel-startup-atlas < data/migrations/2026-12-13-dq/fix-2026-12-13-dq-2-rounds.sql`
    Expect: `STALE LAST ROUND TYPE 0`, and no "Seed and Series A", "Venture", "Two rounds" ... in the label list.
-6. `turso db shell israel-startup-atlas < data/fix-2026-12-13-dq-3-jobs.sql`
+6. `turso db shell israel-startup-atlas < data/migrations/2026-12-13-dq/fix-2026-12-13-dq-3-jobs.sql`
    Expect: the Israeli-jobs KPI drops by roughly 40–45% (local 843 → 474).
-7. `turso db shell israel-startup-atlas < data/fix-2026-12-13-dq-4-websites.sql`
+7. `turso db shell israel-startup-atlas < data/migrations/2026-12-13-dq/fix-2026-12-13-dq-4-websites.sql`
    Expect: 24 rows with website status `unverified`, logo dropped, 0 jobs; Elio `manual` with eliolabs.com,
    Elio Labs hidden as "duplicate of Elio".
-8. `turso db shell israel-startup-atlas < data/fix-2026-12-13-dq-5-sectors.sql`
+8. `turso db shell israel-startup-atlas < data/migrations/2026-12-13-dq/fix-2026-12-13-dq-5-sectors.sql`
    Expect: "Other" ~73 lower, companies without a tagline ~310 lower.
-9. `turso db shell israel-startup-atlas < data/fix-2026-12-13-dq-6-sectors-gemini.sql`
+9. `turso db shell israel-startup-atlas < data/migrations/2026-12-13-dq/fix-2026-12-13-dq-6-sectors-gemini.sql`
    Expect: "Other" ~153 lower (local 313 → 160).
 10. **Check the site:** the Israeli-jobs number on Overview equals the Jobs page; /companies/avalor shows
     "Website not verified" and initials instead of the Zscaler logo; Elio links to eliolabs.com.
