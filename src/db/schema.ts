@@ -2,6 +2,7 @@ import {
   sqliteTable,
   text,
   integer,
+  real,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
@@ -280,3 +281,63 @@ export const portfolioSkips = sqliteTable(
   },
   (table) => [uniqueIndex("portfolio_skips_unique_idx").on(table.investorId, table.candidateKey)]
 );
+
+// Growth Signals (SIGNALS_DDL in src/db/signals-ddl.ts). Written only by the release importer; every batch is kept.
+export const signalBatches = sqliteTable("signal_batches", {
+  batchId: text("batch_id").primaryKey(),
+  formatVersion: integer("format_version").notNull(),
+  rulesVersion: text("rules_version").notNull(),
+  promptVersion: text("prompt_version"),
+  batchDate: text("batch_date").notNull(),
+  jobsAsOf: text("jobs_as_of"),
+  sourceDataAsOf: text("source_data_as_of"),
+  sourceHash: text("source_hash").notNull(),
+  populationSize: integer("population_size").notNull(),
+  recordCount: integer("record_count").notNull(),
+  checksum: text("checksum").notNull(),
+  approvedAt: text("approved_at").notNull(),
+  importedAt: text("imported_at").notNull(),
+  rulesJson: text("rules_json").notNull(),
+});
+
+export const companyScores = sqliteTable("company_scores", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  batchId: text("batch_id").notNull(),
+  companyId: integer("company_id").notNull().references(() => companies.id),
+  scoreType: text("score_type").notNull(), // growth | gtm_digital_advertising | gtm_cloud_infrastructure | gtm_recruitment
+  score: real("score"), // null: too little data
+  tier: integer("tier"),
+  tierReason: text("tier_reason"),
+  coverage: real("coverage").notNull(),
+  coverageLabel: text("coverage_label").notNull(), // "Full data", "Funding data only", "Partial data (missing: …)"
+  confidence: text("confidence").notNull(),
+  displayPercentile: real("display_percentile"),
+  contributions: text("contributions").notNull(), // JSON
+  rulesVersion: text("rules_version").notNull(),
+  populationSize: integer("population_size").notNull(),
+  batchDate: text("batch_date").notNull(),
+});
+
+export const signalEvents = sqliteTable("signal_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  batchId: text("batch_id").notNull(),
+  eventId: text("event_id").notNull(),
+  companyId: integer("company_id").notNull().references(() => companies.id),
+  eventType: text("event_type").notNull(),
+  eventDate: text("event_date"),
+  facts: text("facts").notNull(), // JSON
+  sourceUrls: text("source_urls").notNull(), // JSON array
+  confidence: text("confidence").notNull(),
+});
+
+export const accountBriefs = sqliteTable("account_briefs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  batchId: text("batch_id").notNull(),
+  companyId: integer("company_id").notNull().references(() => companies.id),
+  factsHash: text("facts_hash").notNull(),
+  promptVersion: text("prompt_version").notNull(),
+  model: text("model").notNull(),
+  generatedAt: text("generated_at").notNull(),
+  brief: text("brief").notNull(), // JSON
+  facts: text("facts").notNull(), // JSON
+});

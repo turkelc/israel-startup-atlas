@@ -4,6 +4,7 @@ import { drizzle as drizzleLibsql, type LibSQLDatabase } from "drizzle-orm/libsq
 import { createClient } from "@libsql/client";
 import * as schema from "./schema";
 import { JOB_ARCHIVE_DDL } from "./job-archive-ddl";
+import { SIGNALS_DDL } from "./signals-ddl";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -208,6 +209,7 @@ function initializeTables(sqlite: Database.Database) {
     );
   `);
   sqlite.exec(JOB_ARCHIVE_DDL); // hiring history (job_history, job_events, job_sync_runs, job_sync_status)
+  sqlite.exec(SIGNALS_DDL); // Growth Signals (signal_batches, company_scores, signal_events, account_briefs)
   // Job "titles" that were button texts (View position, More info, Details →, 0 Positions, ...)
   sqlite.exec(`DELETE FROM job_postings WHERE ats_provider = 'web' AND (
     lower(title) GLOB 'view*' OR lower(title) GLOB 'see *' OR lower(title) GLOB 'read*' OR lower(title) GLOB 'more*'
@@ -237,6 +239,9 @@ export const isRemote = Boolean(process.env.TURSO_DATABASE_URL);
 /** The local SQLite connection; only for local scripts (cleanup, restore). Not available on Turso. */
 export const sqlite = (isRemote ? null : getSqlite()) as Database.Database;
 
+/** The Turso client; only set on Turso. Used for atomic multi-statement writes (client.batch). */
+export const libsqlClient = isRemote ? createClient({ url: process.env.TURSO_DATABASE_URL!, authToken: process.env.TURSO_AUTH_TOKEN }) : null;
+
 export const db: LibSQLDatabase<typeof schema> = isRemote
-  ? drizzleLibsql(createClient({ url: process.env.TURSO_DATABASE_URL!, authToken: process.env.TURSO_AUTH_TOKEN }), { schema })
+  ? drizzleLibsql(libsqlClient!, { schema })
   : (drizzle(sqlite, { schema }) as unknown as LibSQLDatabase<typeof schema>);

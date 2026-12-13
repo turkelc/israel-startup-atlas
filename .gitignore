@@ -16,3 +16,4 @@ atlas-dump.sql
 dump.sql
 data/backups/
 data/cache/
+sheets/.clasp.json

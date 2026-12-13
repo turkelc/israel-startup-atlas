@@ -69,6 +69,45 @@ export default function AboutPage() {
         </p>
       </section>
 
+      <section id="growth-signals" className="space-y-3 scroll-mt-20">
+        <h2 className="text-lg font-semibold text-navy">Growth Signals</h2>
+        <p className="text-sm text-slate-600 leading-relaxed">
+          The <Link href="/signals" className="text-blue-600 hover:underline">Growth Signals</Link> page scores companies
+          from facts the atlas already holds: sourced funding rounds and open jobs read from company career pages.
+        </p>
+        <ul className="list-disc pl-5 space-y-1.5 text-sm text-slate-600 leading-relaxed">
+          <li>
+            <strong className="text-navy">Growth score (0–100)</strong> weighs funding strength, hiring activity, hiring outside
+            Israel and open executive roles. Amounts and job counts use fixed log scales, so a score does not change because
+            other companies changed. Each score shows which data it rests on: a company with funding data but no reliable
+            job data still gets a score, labeled &ldquo;Funding data only&rdquo;. A company with neither is hidden and counted.
+          </li>
+          <li>
+            <strong className="text-navy">Observed vs inferred.</strong> Observed facts (a round, an open job) link to their
+            source. Relevance for a product category such as digital advertising, cloud infrastructure or recruitment is
+            inferred from those facts. It says a company may be relevant, never that it plans to buy anything. An open
+            executive job is shown as &ldquo;hiring for&rdquo;, not as an appointment.
+          </li>
+          <li>
+            <strong className="text-navy">Tiers</strong> group the product-category scores. Tier 1 also needs at least two
+            different kinds of evidence, one of them recent. Acquired and public companies keep a growth score but get no tier.
+          </li>
+          <li>
+            <strong className="text-navy">Jobs read from a career page</strong> instead of an applicant tracking system count at
+            half weight and are left out of the country breakdown, because those pages are less complete.
+          </li>
+          <li>
+            <strong className="text-navy">Rules are versioned.</strong> Every score is stored with its rules version, data date
+            and the number of companies scored. Scores are comparable only within the same rules version. Each batch is
+            checked automatically and reviewed before it is published.
+          </li>
+          <li>
+            <strong className="text-navy">AI briefs</strong> are written by a language model from the listed facts only, checked
+            automatically (every number must appear in the facts it cites) and reviewed by a person before publishing.
+          </li>
+        </ul>
+      </section>
+
       <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
         <h2 className="text-lg font-semibold text-navy">Who built it</h2>
         <p className="text-sm text-slate-600 leading-relaxed">

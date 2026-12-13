@@ -1,0 +1,65 @@
+name: Import Growth Signals
+
+# Manual only. Reads the approved release from the operations sheet (read-only) and imports it into Turso in
+# one transaction. Preview first (apply = false); the import re-checks everything and refuses on any problem.
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Write to the live database (false = preview only)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: signals-import
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # keyless Google auth (Workload Identity Federation)
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # Keyless: vars.GCP_WIF_PROVIDER + vars.GCP_SA_EMAIL. Fallback: a read-only key in secrets.GCP_SA_KEY.
+      - id: auth-wif
+        if: ${{ vars.GCP_WIF_PROVIDER != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SA_EMAIL }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/spreadsheets.readonly
+      - id: auth-key
+        if: ${{ vars.GCP_WIF_PROVIDER == '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/spreadsheets.readonly
+
+      - name: Import (preview unless apply is checked)
+        run: npx tsx scripts/import-signals.ts --save release.json ${{ inputs.apply && '--apply' || '' }}
+        env:
+          SIGNALS_SHEET_ID: ${{ secrets.SIGNALS_SHEET_ID }}
+          GOOGLE_ACCESS_TOKEN: ${{ steps.auth-wif.outputs.access_token || steps.auth-key.outputs.access_token }}
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          DISABLE_AUTO_SYNC: "1"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: signals-release-${{ github.run_id }}
+          path: release.json
+          if-no-files-found: ignore
+          retention-days: 90
