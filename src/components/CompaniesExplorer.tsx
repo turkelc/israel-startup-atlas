@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { CompanyLogo } from "./CompanyLogo";
 import { StatusBadge, UnicornBadge } from "./StatusBadge";
-import { formatDate, formatUsd } from "@/lib/format";
+import { formatDate, formatUsd, fundingStage, FUNDING_STAGE_OPTIONS } from "@/lib/format";
 
 export interface CompanyRow {
   id: number;
@@ -54,6 +54,7 @@ export function CompaniesExplorer({
   const [sector, setSector] = useState<string[]>([]);
   const [status, setStatus] = useState<string[]>([]);
   const [hqCity, setHqCity] = useState<string[]>([]);
+  const [stage, setStage] = useState<string[]>([]);
   const [unicornOnly, setUnicornOnly] = useState(false);
   const [hasJobsOnly, setHasJobsOnly] = useState(false);
   const [sort, setSort] = useState("funding_desc");
@@ -76,6 +77,7 @@ export function CompaniesExplorer({
     if (sector.length) list = list.filter((c) => sector.includes(c.sector));
     if (status.length) list = list.filter((c) => status.includes(c.status));
     if (hqCity.length) list = list.filter((c) => hqCity.includes(c.hqCity));
+    if (stage.length) list = list.filter((c) => stage.includes(fundingStage(c.lastRoundType)));
     if (unicornOnly) list = list.filter((c) => c.isUnicorn === 1);
     if (hasJobsOnly) list = list.filter((c) => c.openJobsCount > 0);
 
@@ -101,14 +103,14 @@ export function CompaniesExplorer({
         break;
     }
     return list;
-  }, [initialCompanies, q, sector, status, hqCity, unicornOnly, hasJobsOnly, sort]);
+  }, [initialCompanies, q, sector, status, hqCity, stage, unicornOnly, hasJobsOnly, sort]);
 
   return (
     <div className="space-y-4">
       {/* Filter Bar */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-          <div className="md:col-span-4 relative">
+          <div className="md:col-span-3 relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
@@ -124,10 +126,14 @@ export function CompaniesExplorer({
           </div>
 
           <div className="md:col-span-2">
+            <MultiSelect allLabel="All Funding Stages" options={FUNDING_STAGE_OPTIONS} selected={stage} onChange={setStage} />
+          </div>
+
+          <div className="md:col-span-2">
             <MultiSelect allLabel="All Statuses" options={["Active", "Acquired", "Public"]} selected={status} onChange={setStatus} />
           </div>
 
-          <div className="md:col-span-3">
+          <div className="md:col-span-2">
             <MultiSelect allLabel="All Cities in Israel" options={cities} selected={hqCity} onChange={setHqCity} />
           </div>
         </div>
