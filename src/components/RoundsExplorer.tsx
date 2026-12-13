@@ -107,13 +107,6 @@ export function RoundsExplorer({
             Acquisitions & Exits ({acquisitions.length})
           </button>
         </div>
-
-        <Link
-          href="/sync"
-          className="text-xs font-semibold text-blue-600 hover:text-blue-700 inline-flex items-center gap-1"
-        >
-          + Extract or log new deal <ArrowUpRight className="w-3.5 h-3.5" />
-        </Link>
       </div>
 
       {/* Filters */}

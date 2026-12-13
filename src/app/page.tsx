@@ -31,13 +31,6 @@ export default async function HomePage() {
       <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-blue-950 text-white rounded-2xl p-6 sm:p-8 shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="max-w-2xl space-y-2.5">
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-blue-500/20 border border-blue-400/30 text-blue-200 text-[11px] font-semibold">
-              <Sparkles className="w-3.5 h-3.5" />
-              Israeli Startup & Ecosystem Intelligence
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-              Open Crunchbase & Finder for Israel&apos;s Tech Ecosystem
-            </h1>
             <p className="text-sm text-slate-300 leading-relaxed">
               Track Israeli startups, funding rounds, post-money valuations,
               active VCs, M&A exits, live ATS job openings, and ecosystem news
@@ -50,12 +43,6 @@ export default async function HomePage() {
               className="px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition-colors inline-flex items-center gap-1.5"
             >
               Explore Directory <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-            <Link
-              href="/sync"
-              className="px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white transition-colors"
-            >
-              AI Deal Extractor &amp; Feeds
             </Link>
           </div>
         </div>
@@ -229,25 +216,13 @@ export default async function HomePage() {
                 Live News &amp; Deal Signals
               </h2>
             </div>
-            <Link
-              href="/sync"
-              className="text-xs font-semibold text-blue-600 hover:underline"
-            >
-              Fetch RSS / Extract Deal →
-            </Link>
           </div>
           {data.recentSignals.length === 0 ? (
             <div className="p-6 text-center space-y-2">
               <p className="text-xs text-slate-500">
                 {data.syncState.newsSyncing
                   ? "Auto-fetching live headlines from Globes Tech, Google News IL, CTech, and Times of Israel..."
-                  : "Live RSS feeds refresh automatically every 6 hours. You can also open "}
-                {!data.syncState.newsSyncing && (
-                  <Link href="/sync" className="text-blue-600 font-semibold underline">
-                    AI Deal Extractor &amp; Feeds
-                  </Link>
-                )}
-                {!data.syncState.newsSyncing && " to extract a deal immediately."}
+                  : "News feeds are refreshed every night."}
               </p>
               <div className="pt-3 border-t border-slate-100 text-left">
                 <div className="text-[11px] font-semibold text-slate-500 uppercase mb-2">

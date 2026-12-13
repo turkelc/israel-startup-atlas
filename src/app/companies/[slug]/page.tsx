@@ -258,12 +258,6 @@ export default async function CompanyProfilePage({
             <h2 className="text-sm font-semibold text-slate-900">
               Funding Rounds ({rounds.length})
             </h2>
-            <Link
-              href="/sync"
-              className="text-xs font-semibold text-blue-600 hover:underline"
-            >
-              + Add round
-            </Link>
           </div>
           {rounds.length === 0 ? (
             <div className="p-6 text-xs text-slate-500">

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { MultiSelect } from "./MultiSelect";
 import {
   Search,
   SlidersHorizontal,
@@ -50,9 +51,9 @@ export function CompaniesExplorer({
   initialQuery?: string;
 }) {
   const [q, setQ] = useState(initialQuery);
-  const [sector, setSector] = useState("all");
-  const [status, setStatus] = useState("all");
-  const [hqCity, setHqCity] = useState("all");
+  const [sector, setSector] = useState<string[]>([]);
+  const [status, setStatus] = useState<string[]>([]);
+  const [hqCity, setHqCity] = useState<string[]>([]);
   const [unicornOnly, setUnicornOnly] = useState(false);
   const [hasJobsOnly, setHasJobsOnly] = useState(false);
   const [sort, setSort] = useState("funding_desc");
@@ -72,9 +73,9 @@ export function CompaniesExplorer({
           c.foundersList.some((f) => f.toLowerCase().includes(lower))
       );
     }
-    if (sector !== "all") list = list.filter((c) => c.sector === sector);
-    if (status !== "all") list = list.filter((c) => c.status === status);
-    if (hqCity !== "all") list = list.filter((c) => c.hqCity === hqCity);
+    if (sector.length) list = list.filter((c) => sector.includes(c.sector));
+    if (status.length) list = list.filter((c) => status.includes(c.status));
+    if (hqCity.length) list = list.filter((c) => hqCity.includes(c.hqCity));
     if (unicornOnly) list = list.filter((c) => c.isUnicorn === 1);
     if (hasJobsOnly) list = list.filter((c) => c.openJobsCount > 0);
 
@@ -119,46 +120,15 @@ export function CompaniesExplorer({
           </div>
 
           <div className="md:col-span-3">
-            <select
-              value={sector}
-              onChange={(e) => setSector(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:border-blue-500 outline-none"
-            >
-              <option value="all">All Sectors ({sectors.length})</option>
-              {sectors.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
+            <MultiSelect allLabel={`All Sectors (${sectors.length})`} options={sectors} selected={sector} onChange={setSector} />
           </div>
 
           <div className="md:col-span-2">
-            <select
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:border-blue-500 outline-none"
-            >
-              <option value="all">All Statuses</option>
-              <option value="Active">Active</option>
-              <option value="Acquired">Acquired</option>
-              <option value="Public">Public</option>
-            </select>
+            <MultiSelect allLabel="All Statuses" options={["Active", "Acquired", "Public"]} selected={status} onChange={setStatus} />
           </div>
 
           <div className="md:col-span-3">
-            <select
-              value={hqCity}
-              onChange={(e) => setHqCity(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:border-blue-500 outline-none"
-            >
-              <option value="all">All Cities in Israel</option>
-              {cities.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+            <MultiSelect allLabel="All Cities in Israel" options={cities} selected={hqCity} onChange={setHqCity} />
           </div>
         </div>
 

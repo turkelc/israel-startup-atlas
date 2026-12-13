@@ -96,14 +96,22 @@ export function FundingExplorer({
 
   // Columns are stacked, so the scale is set by each month's total
   const monthTotals = months.map((_, i) => series.reduce((sum, s) => sum + s.points[i], 0));
-  const maxY = Math.max(1, ...monthTotals);
+  // Round gridlines: steps of 1, 2, 2.5 or 5 x 10^n ($250M, $500M, $1B ...), at most 5 of them
+  const peak = Math.max(1, ...monthTotals);
+  const step = (() => {
+    const raw = peak / 4;
+    const mag = 10 ** Math.floor(Math.log10(raw));
+    const s = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((v) => v >= raw) ?? 10 * mag;
+    return metric === "count" ? Math.max(1, Math.ceil(s)) : s;
+  })();
+  const maxY = Math.ceil(peak / step) * step;
   const fmt = (v: number) => (metric === "amount" ? formatUsd(v, "$0") : `${v} round${v === 1 ? "" : "s"}`);
 
   // Chart geometry (viewBox units; the SVG scales to its container width)
   const W = 720, H = 240, L = 48, R = 12, T = 12, B = 28;
   const x = (i: number) => L + ((i + 0.5) * (W - L - R)) / months.length;
   const y = (v: number) => T + (H - T - B) * (1 - v / maxY);
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * maxY);
+  const ticks = Array.from({ length: Math.round(maxY / step) + 1 }, (_, i) => i * step);
 
   const filtered = useMemo(
     () =>

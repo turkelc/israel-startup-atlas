@@ -1,8 +1,12 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import Link from "next/link";
+import Script from "next/script";
 import { Github, Linkedin } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
+
+// Analytics: set NEXT_PUBLIC_GA_ID in Vercel to a Tag Manager container (GTM-XXXXXXX) or a GA4 ID (G-XXXXXXXXXX); nothing loads when empty
+const GA_ID = process.env.NEXT_PUBLIC_GA_ID;
 
 // Pages are rebuilt from the database at most once an hour (data changes nightly)
 export const revalidate = 3600;
@@ -25,6 +29,23 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="min-h-screen flex flex-col bg-slate-50 text-slate-900 antialiased">
+        {GA_ID?.startsWith("GTM-") ? (
+          <>
+            <Script id="gtm" strategy="afterInteractive">
+              {`(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${GA_ID}');`}
+            </Script>
+            <noscript>
+              <iframe src={`https://www.googletagmanager.com/ns.html?id=${GA_ID}`} height="0" width="0" style={{ display: "none", visibility: "hidden" }} />
+            </noscript>
+          </>
+        ) : GA_ID ? (
+          <>
+            <Script src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`} strategy="afterInteractive" />
+            <Script id="ga" strategy="afterInteractive">
+              {`window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${GA_ID}');`}
+            </Script>
+          </>
+        ) : null}
         <Navbar />
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {children}
