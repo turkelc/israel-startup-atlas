@@ -280,18 +280,17 @@ function setupFormatting_(ss) {
 }
 
 /**
- * Only rule Draft columns, the change reason and review decisions are editable; everything else is protected
- * (editable by the owner only; the script runs as the owner).
+ * Only rule Draft columns, the change reason and review decisions are meant to be edited by hand. Everything else
+ * is protected in warning-only mode: Sheets asks for confirmation before a manual edit. The sheet has one editor
+ * (the owner, who can always edit protected ranges), so restricting editors would add nothing and would need the
+ * extra userinfo.email scope.
  */
 function setupProtection_(ss) {
   function lockAll(sh, editable) {
     sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(function (p) { p.remove(); });
     var p = sh.protect().setDescription("Growth Signals: written by the script" + (editable ? "; Draft columns are editable" : ""));
     if (editable) p.setUnprotectedRanges(editable);
-    var me = Session.getEffectiveUser();
-    p.addEditor(me);
-    p.removeEditors(p.getEditors().filter(function (u) { return u.getEmail() !== me.getEmail(); }));
-    if (p.canDomainEdit()) p.setDomainEdit(false);
+    p.setWarningOnly(true);
   }
   var sc = ss.getSheetByName(TABS.scoring);
   lockAll(sc, [sc.getRange(LAYOUT.scoring.reasonCell), sc.getRange("B9:B"), sc.getRange("J9:K")]);
