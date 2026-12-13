@@ -15,6 +15,8 @@ function onOpen() {
     .addSubMenu(SpreadsheetApp.getUi().createMenu("Admin")
       .addItem("Set up sheet", "setupSheet")
       .addItem("Install daily refresh trigger", "installDailyTrigger")
-      .addItem("Check live batch on Atlas", "checkLiveBatch"))
+      .addItem("Check live batch on Atlas", "checkLiveBatch")
+      .addItem("Add accuracy sample (100 titles)", "addAccuracySample")
+      .addItem("Measure classification accuracy", "measureAccuracy"))
     .addToUi();
 }

@@ -232,3 +232,65 @@ function log_(action, status, rows, durationMs, details) {
     console.error("log failed: " + e);
   }
 }
+
+/**
+ * Menu: Add accuracy sample. 100 distinct job titles, picked deterministically (by hash), go to the Review
+ * Queue with the predicted function. Approve when it is right; when wrong, write the right function (or
+ * "Excluded") in reviewer_note and Reject. "Measure classification accuracy" then scores Active and Draft rules.
+ */
+function addAccuracySample() {
+  withLock_("accuracy_sample", function () {
+    var src = fetchSource_();
+    var rules = readRules_("active");
+    var rq = sheet_(TABS.review);
+    var existing = rq.getLastRow() > 1 ? rq.getRange(2, 3, rq.getLastRow() - 1, 2).getValues() : [];
+    var known = {};
+    existing.forEach(function (r) { if (r[0] === "accuracy") known[r[1]] = true; });
+    var seen = {};
+    var picks = src.jobs
+      .map(function (j) { return { j: j, h: sha256Hex_(j.title.trim().toLowerCase()) }; })
+      .sort(function (a, b) { return a.h < b.h ? -1 : a.h > b.h ? 1 : 0; })
+      .filter(function (p) { var t = p.j.title.trim(); if (seen[t] || known[t]) return false; seen[t] = true; return true; })
+      .slice(0, 100);
+    var prepared = AtlasClassify.prepareRules(rules.classification);
+    var rows = picks.map(function (p) {
+      var r = AtlasClassify.classifyJob(p.j, prepared);
+      var predicted = r.excluded ? "Excluded" : r.function;
+      return ["A-" + p.h.slice(0, 10), nowIso_(), "accuracy", p.j.title.trim(),
+        "Predicted: " + predicted + ". Approve if right; if wrong, put the right function (or Excluded) in reviewer_note and Reject.",
+        "Pending", "", JSON.stringify({ department: p.j.department || null, predicted: predicted })];
+    });
+    if (rows.length) rq.getRange(rq.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+    toast_(rows.length + " titles added to the Review Queue for labeling.");
+    return { rows: rows.length };
+  });
+}
+
+/** Menu: Measure classification accuracy on the labeled sample, for Active and Draft rules. */
+function measureAccuracy() {
+  withLock_("accuracy_measure", function () {
+    var rq = sheet_(TABS.review);
+    var n = Math.max(0, rq.getLastRow() - 1);
+    var sample = [], invalid = 0;
+    var valid = {};
+    AtlasDefaults.FUNCTIONS.forEach(function (f) { valid[f] = true; });
+    valid.Excluded = true;
+    valid[AtlasClassify.OTHER] = true;
+    valid[AtlasClassify.EXEC] = true;
+    (n ? rq.getRange(2, 1, n, LAYOUT.reviewHeader.length).getValues() : []).forEach(function (r) {
+      if (r[2] !== "accuracy" || (r[5] !== "Approved" && r[5] !== "Rejected")) return;
+      var ref = {};
+      try { ref = JSON.parse(r[7]); } catch (e) { /* keep empty */ }
+      var expected = r[5] === "Approved" ? ref.predicted : String(r[6]).trim();
+      if (!valid[expected]) { invalid++; return; }
+      sample.push({ title: r[3], department: ref.department || null, expected: expected });
+    });
+    if (!sample.length) throw new Error("No labeled accuracy rows yet (Approved, or Rejected with the right function in reviewer_note).");
+    var active = AtlasClassify.accuracy(sample, readRules_("active").classification);
+    var draft = AtlasClassify.accuracy(sample, readRules_("draft").classification);
+    var pct = function (a) { return Math.round(a.accuracy * 1000) / 10 + "%"; };
+    setOverview_("Classification accuracy (sample)", "Active " + pct(active) + ", Draft " + pct(draft) + " on " + sample.length + " labeled titles" + (invalid ? " (" + invalid + " ignored: unknown function in note)" : ""));
+    return { rows: sample.length, details: "active " + pct(active) + ", draft " + pct(draft) + " | wrong (active): " +
+      active.wrong.slice(0, 15).map(function (w) { return w.title + " → " + w.got + " (expected " + w.expected + ")"; }).join("; ") };
+  });
+}

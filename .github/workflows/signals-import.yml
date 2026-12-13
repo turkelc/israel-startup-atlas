@@ -50,7 +50,7 @@ jobs:
       - name: Import (preview unless apply is checked)
         run: npx tsx scripts/import-signals.ts --save release.json ${{ inputs.apply && '--apply' || '' }}
         env:
-          SIGNALS_SHEET_ID: ${{ vars.SIGNALS_SHEET_ID }}
+          SIGNALS_SHEET_ID: ${{ secrets.SIGNALS_SHEET_ID }}
           GOOGLE_ACCESS_TOKEN: ${{ steps.auth-wif.outputs.access_token || steps.auth-key.outputs.access_token }}
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
