@@ -12,11 +12,9 @@ import { db } from "@/db";
 import { newsSignals, companies, syncLogs } from "@/db/schema";
 import { geminiJson, hasGemini } from "./gemini";
 import { ingestEvent, type DealEvent } from "./ingest";
+import { SECTORS as TAXONOMY } from "./sectors";
 
-const SECTORS = [
-  "Cybersecurity", "AI & ML", "Cloud & Infra", "FinTech", "Defense & Autonomy", "HealthTech & Bio",
-  "Web3 & Crypto", "Quantum & DeepTech", "SaaS & Productivity", "AdTech & MarTech", "Climate & Energy", "Other",
-];
+const SECTORS = [...TAXONOMY]; // one list for the whole app (src/lib/sectors.ts)
 
 // Cheap pre-filter so obviously unrelated headlines never cost a model call.
 const DEAL_HINT = /\b(raise[sd]?|funding|series [a-h]|seed|pre-seed|valuation|valued|unicorn|acquir\w*|buys|bought|merger|takeover|investment|ipo|goes public|went public|debut\w*|listing|nasdaq|nyse|tase)\b|גיוס|רכישה|נרכש|הנפקה/i;
@@ -68,7 +66,7 @@ Set is_deal=false (or omit) for: fund launches by VCs, grants, government progra
 "acquirer": for an acquisition, the buyer. For an IPO, the exchange and ticker as "EXCHANGE: TICKER" (e.g. "NASDAQ: XYZ", "TASE: ABC"); use only the exchange if the ticker is not stated. "amount_musd" for an IPO is the money raised in the offering; "valuation_musd" is the company's market value at the IPO price.
 Amounts, valuations and totals are in millions of USD as numbers (1.2 billion -> 1200); null if the headline does not state them. Do not guess.
 "round": Pre-Seed, Seed, Series A..H, Growth, Extension, or null. Put lead investors in lead_investors and the rest in investors.
-"description": what the company does, under 12 words. "i" is the headline index.
+"description": what the company does, under 12 words. "i" is the headline index "sector": HR and commerce software count as "SaaS & Productivity"; use "Other" only when no sector fits.
 
 Headlines:
 ${list}`;
