@@ -63,6 +63,15 @@ function withLock_(action, fn) {
   }
 }
 
+/**
+ * Text from outside data (job titles, company names) written as plain text: Sheets would turn a value starting
+ * with = + - @ into a formula. The leading apostrophe is not part of the value that getValues returns.
+ */
+function asText_(v) {
+  var s = v === null || v === undefined ? "" : String(v);
+  return /^[=+\-@]/.test(s) ? "'" + s : s;
+}
+
 /** Cells hold at most 50,000 characters. */
 function cellJson_(obj) {
   var s = JSON.stringify(obj);

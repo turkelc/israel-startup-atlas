@@ -55,13 +55,20 @@ test("unclassified titles and coverage / accuracy statistics", () => {
 });
 
 test("patterns: word boundaries, wildcard endings, inner wildcard, exact", () => {
-  const m = C.compilePattern("hr|recruit*|chief * officer|=jobs");
+  const m = C.compilePattern("hr|recruit*|chief * officer|^jobs$");
   assert.equal(m("HR Manager"), true);
   assert.equal(m("Three"), false, "no match inside a word");
   assert.equal(m("Recruiting Coordinator"), true);
   assert.equal(m("Chief Revenue Officer"), true);
   assert.equal(m("Jobs"), true);
   assert.equal(m("Jobs in Tel Aviv"), false);
+  assert.equal(m(" JOBS "), true, "exact match ignores case and outer spaces");
+});
+
+test("no default pattern or signal starts with '=' (Google Sheets would store it as a formula)", () => {
+  const d = D.rules();
+  for (const r of d.classification) assert.ok(!/^\s*[=+@]/.test(r.pattern), r.id);
+  for (const k of Object.keys(d.groups)) for (const g of d.groups[k]) assert.ok(!/^\s*[=+@]/.test(g.signal), k + "/" + g.id);
 });
 
 test("inactive rules are ignored and priority ties are broken by id (deterministic)", () => {

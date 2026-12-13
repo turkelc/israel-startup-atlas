@@ -11,7 +11,8 @@
  *   applies_to "title" (default) or "department" (the ATS department field)
  *   pattern    alternatives separated by "|"; each is a word or phrase matched on word boundaries, case-insensitive.
  *              "*" inside matches anything ("chief * officer"), at the end of a word any ending ("recruit*").
- *              A leading "=" means the whole title must equal it ("=careers").
+ *              "^...$" means the whole title must equal it ("^careers$"). Never start a pattern with "=": in
+ *              Google Sheets that makes the cell a formula.
  *   priority   lower number wins; the first matching rule decides.
  */
 var AtlasClassify = (function () {
@@ -26,15 +27,15 @@ var AtlasClassify = (function () {
     return String(s || "").toLowerCase().replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
   }
 
-  /** Compiles "a|b c|=exact|chief * officer|recruit*" into one matcher. */
+  /** Compiles "a|b c|^exact title$|chief * officer|recruit*" into one matcher. */
   function compilePattern(pattern) {
     var exact = [];
     var parts = [];
     String(pattern || "").split("|").forEach(function (raw) {
       var p = normalize(raw);
       if (!p) return;
-      if (p.charAt(0) === "=") {
-        exact.push(p.slice(1).trim());
+      if (p.length > 2 && p.charAt(0) === "^" && p.charAt(p.length - 1) === "$") {
+        exact.push(p.slice(1, -1).trim());
         return;
       }
       var body = p.split(" * ").map(function (seg) {

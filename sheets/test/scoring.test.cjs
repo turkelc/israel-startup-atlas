@@ -161,6 +161,17 @@ test("tagline signals are marked as inferred; 'OR' takes the best available part
   assert.equal(infra.inferred, true);
 });
 
+test("rule validation rejects rule cells that Sheets turned into a formula or an error", () => {
+  const r = D.rules();
+  r.classification[0].pattern = "#ERROR!";
+  r.groups.growth[0].signal = "#NAME?";
+  const v = S.validateRules(r);
+  assert.equal(v.ok, false);
+  assert.ok(v.errors.some((e) => /classification X1: pattern cell holds a formula or an error/.test(e)), v.errors.join("; "));
+  assert.ok(v.errors.some((e) => /growth\/funding: signal cell holds/.test(e)), v.errors.join("; "));
+  assert.equal(S.validateRules(D.rules()).ok, true);
+});
+
 test("rule validation rejects bad weights, bounds, thresholds and unknown names", () => {
   assert.deepEqual(S.validateRules(D.rules()), { ok: true, errors: [] });
   const r = D.rules();

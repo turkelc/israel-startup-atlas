@@ -10,7 +10,7 @@ var AtlasDefaults = (function () {
 
   // Lower priority number wins. Specific phrases first, department rules next, generic keywords last.
   var CLASSIFICATION = [
-    { id: "X1", priority: 1, type: "exclude", pattern: "=career|=careers|=jobs|=job|=open positions|=open roles|=pt jobs|=join us|=apply|=apply now|=see all jobs|=all jobs|=positions" },
+    { id: "X1", priority: 1, type: "exclude", pattern: "^career$|^careers$|^jobs$|^job$|^open positions$|^open roles$|^pt jobs$|^join us$|^apply$|^apply now$|^see all jobs$|^all jobs$|^positions$" },
     { id: "XE1", priority: 2, type: "exec_exclude", pattern: "chief of staff|chief meteorologist|executive assistant|assistant to|office of the|cto office|ceo office|office of|engineer|architect|researcher|member of|team member|staff|deputy|analyst|specialist|coordinator|associate|intern|representative|recruiter|consultant|partner manager" },
     { id: "XC1", priority: 3, type: "exec", target: "C-level", pattern: "ceo|cfo|cto|cmo|coo|cro|cpo|chro|ciso|cio|cso|chief * officer" },
     { id: "XV1", priority: 4, type: "exec", target: "VP", pattern: "vp|v.p.|vice president|svp|evp" },

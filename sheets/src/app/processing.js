@@ -78,7 +78,7 @@ function writeProcessed_(batchId, batch) {
   var rows = batch.companies.map(function (c) {
     var s = c.scores, h = c.inputs.hiring, lr = c.inputs.last_round;
     return [
-      batchId, batch.rules_version, batch.batch_date, batch.population_size, c.company_id, c.slug, c.name, c.inputs.status,
+      batchId, batch.rules_version, batch.batch_date, batch.population_size, c.company_id, c.slug, asText_(c.name), c.inputs.status,
       c.inputs.coverage_state, s.growth.confidence, fmtScore_(s.growth.score), s.growth.coverage,
       fmtScore_(s.gtm_digital_advertising.score), fmtTier_(s.gtm_digital_advertising.tier),
       fmtScore_(s.gtm_cloud_infrastructure.score), fmtTier_(s.gtm_cloud_infrastructure.tier),
@@ -86,7 +86,7 @@ function writeProcessed_(batchId, batch) {
       c.inputs.has_hiring_data ? h.jobs : "",
       Object.keys(h.by_function).map(function (k) { return k + " " + h.by_function[k]; }).join(", "),
       h.countries.map(function (x) { return x.country + " " + x.jobs; }).join(", "),
-      c.inputs.exec_roles.map(function (r) { return r.title; }).join(" | "),
+      asText_(c.inputs.exec_roles.map(function (r) { return r.title; }).join(" | ")),
       lr ? lr.type + " " + lr.date + (lr.amount_usd ? " $" + Math.round(lr.amount_usd / 1e6) + "M" : "") : "",
       cellJson_(s), cellJson_(c.inputs), s.growth.coverage_label,
     ];
@@ -105,7 +105,7 @@ function queueUnclassified_(src, rules, batchId) {
   var known = {};
   existing.forEach(function (r) { if (r[2] === "classification") known[r[3]] = true; });
   var add = titles.filter(function (t) { return !known[t]; }).map(function (t, i) {
-    return ["C-" + batchId + "-" + i, nowIso_(), "classification", t, "Unclassified title (" + counts[t] + " jobs): add or adjust a rule", "Pending", "", ""];
+    return ["C-" + batchId + "-" + i, nowIso_(), "classification", asText_(t), "Unclassified title (" + counts[t] + " jobs): add or adjust a rule", "Pending", "", ""];
   });
   if (add.length) rq.getRange(rq.getLastRow() + 1, 1, add.length, add[0].length).setValues(add);
 }
@@ -256,7 +256,7 @@ function addAccuracySample() {
     var rows = picks.map(function (p) {
       var r = AtlasClassify.classifyJob(p.j, prepared);
       var predicted = r.excluded ? "Excluded" : r.function;
-      return ["A-" + p.h.slice(0, 10), nowIso_(), "accuracy", p.j.title.trim(),
+      return ["A-" + p.h.slice(0, 10), nowIso_(), "accuracy", asText_(p.j.title.trim()),
         "Predicted: " + predicted + ". Approve if right; if wrong, put the right function (or Excluded) in reviewer_note and Reject.",
         "Pending", "", JSON.stringify({ department: p.j.department || null, predicted: predicted })];
     });
