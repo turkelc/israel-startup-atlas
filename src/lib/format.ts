@@ -146,3 +146,10 @@ export function roundCategory(t?: string | null): string {
   if (/pre-?seed/.test(s)) return "Pre-Seed";
   return "Growth & Other";
 }
+
+/** Funding-stage filter on Companies: the stage category of the latest round, or "No funding data" without rounds. */
+export const NO_FUNDING_DATA = "No funding data";
+export const FUNDING_STAGE_OPTIONS = [...ROUND_CATEGORIES, NO_FUNDING_DATA];
+export function fundingStage(lastRoundType?: string | null): string {
+  return lastRoundType ? roundCategory(lastRoundType) : NO_FUNDING_DATA;
+}
