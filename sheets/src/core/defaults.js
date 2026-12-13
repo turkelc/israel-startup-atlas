@@ -86,7 +86,8 @@ var AtlasDefaults = (function () {
     min_jobs_with_country: 5,
     recent_posting_days: 30,
     recent_posting_share: 0.15, // share of the hiring group taken by recent postings
-    min_coverage_score: 0.6,
+    min_coverage_score: 0.6, // GTM scores
+    min_coverage_growth: 0.4, // Growth score: funding alone (weight 40) is enough, labeled "Funding data only"
     min_coverage_tier: 0.75,
     tier1_min: 70, tier2_min: 50, tier3_min: 30,
     tier1_min_groups: 2,

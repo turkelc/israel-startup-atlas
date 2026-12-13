@@ -79,7 +79,8 @@ export default function AboutPage() {
           <li>
             <strong className="text-navy">Growth score (0–100)</strong> weighs funding strength, hiring activity, hiring outside
             Israel and open executive roles. Amounts and job counts use fixed log scales, so a score does not change because
-            other companies changed. A company with too little data gets no score and is counted as hidden.
+            other companies changed. Each score shows which data it rests on: a company with funding data but no reliable
+            job data still gets a score, labeled &ldquo;Funding data only&rdquo;. A company with neither is hidden and counted.
           </li>
           <li>
             <strong className="text-navy">Observed vs inferred.</strong> Observed facts (a round, an open job) link to their

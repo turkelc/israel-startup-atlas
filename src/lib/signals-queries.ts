@@ -11,7 +11,7 @@ import { fundingStage } from "./format";
 export type Evidence = { text: string; url: string | null };
 export type Contribution = { label: string; weight: number; value: number | null; points: number | null; inferred: boolean; evidence: Evidence[] };
 export type ScoreView = {
-  score: number | null; tier: number | null; tierReason: string | null; coverage: number; confidence: string;
+  score: number | null; tier: number | null; tierReason: string | null; coverage: number; coverageLabel: string; confidence: string;
   percentile: number | null; contributions: Contribution[];
 };
 export type ObservedFact = { kind: "funding" | "hiring" | "exec_role"; date: string | null; text: string; detail: string | null; urls: string[]; partial?: boolean };
@@ -51,7 +51,7 @@ function scoreView(row: typeof companyScores.$inferSelect, withDetail: boolean):
     label: String(c.label ?? c.group), weight: Number(c.weight), value: c.value ?? null, points: c.points ?? null, inferred: Boolean(c.inferred),
     evidence: (Array.isArray(c.evidence) ? c.evidence : []).slice(0, 1).map((e: any) => ({ text: String(e.text ?? ""), url: e.url ?? null })),
   }));
-  return { score: row.score, tier: row.tier, tierReason: row.tierReason, coverage: row.coverage, confidence: row.confidence, percentile: row.displayPercentile, contributions };
+  return { score: row.score, tier: row.tier, tierReason: row.tierReason, coverage: row.coverage, coverageLabel: row.coverageLabel, confidence: row.confidence, percentile: row.displayPercentile, contributions };
 }
 
 function observedFact(e: typeof signalEvents.$inferSelect): ObservedFact | null {

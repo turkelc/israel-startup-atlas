@@ -22,8 +22,10 @@ const NAV_ITEMS = [
   { href: "/about", label: "About", icon: Info },
 ];
 
-export function Navbar() {
+/** showSignals: the Growth Signals link appears only once a batch has been imported. */
+export function Navbar({ showSignals = false }: { showSignals?: boolean }) {
   const pathname = usePathname();
+  const items = NAV_ITEMS.filter((i) => showSignals || i.href !== "/signals");
 
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
@@ -35,7 +37,7 @@ export function Navbar() {
             </Link>
 
             <nav className="hidden lg:flex items-center gap-1">
-              {NAV_ITEMS.map((item) => {
+              {items.map((item) => {
                 const active =
                   item.href === "/"
                     ? pathname === "/"
@@ -62,7 +64,7 @@ export function Navbar() {
 
         {/* Mobile Nav */}
         <nav className="flex lg:hidden items-center gap-1 overflow-x-auto pb-2 -mx-1 px-1">
-          {NAV_ITEMS.map((item) => {
+          {items.map((item) => {
             const active =
               item.href === "/"
                 ? pathname === "/"

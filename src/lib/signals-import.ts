@@ -132,7 +132,7 @@ export function validateRelease(parsed: ParsedRelease, ctx: ImportContext): Vali
     for (const key of groupKeys) {
       const s = stored.get(`${c.company_id}|${key}`);
       if (!s) { errors.push(`company ${c.company_id}: missing score ${key}`); continue; }
-      const same = s.score === r[key].score && s.tier === r[key].tier && s.coverage === r[key].coverage && s.confidence === r[key].confidence &&
+      const same = s.score === r[key].score && s.tier === r[key].tier && s.coverage === r[key].coverage && s.coverage_label === r[key].coverage_label && s.confidence === r[key].confidence &&
         JSON.stringify(s.contributions) === JSON.stringify(r[key].contributions);
       if (!same && mismatches++ < 10) errors.push(`company ${c.company_id} ${key}: stored ${s.score}/tier ${s.tier} but recomputed ${r[key].score}/tier ${r[key].tier}`);
       if (s.score !== null && (typeof s.score !== "number" || s.score < 0 || s.score > 100)) errors.push(`company ${c.company_id} ${key}: score out of range`);
@@ -212,10 +212,10 @@ export function importStatements(r: CheckedRelease, importedAt: string): Stmt[] 
     [[m.batch_id, Number(m.format_version), m.rules_version, m.prompt_version || null, m.batch_date, m.jobs_as_of || null, m.source_data_as_of || null,
       m.source_hash, Number(m.population_size), Number(m.record_count), m.checksum, m.approved_at, importedAt, m.rules_json]]));
   stmts.push(...inserts("company_scores",
-    ["batch_id", "company_id", "score_type", "score", "tier", "tier_reason", "coverage", "confidence", "display_percentile", "contributions",
+    ["batch_id", "company_id", "score_type", "score", "tier", "tier_reason", "coverage", "coverage_label", "confidence", "display_percentile", "contributions",
       "rules_version", "population_size", "batch_date"],
     r.scores.map((s) => [m.batch_id, s.company_id, s.score_type, s.data.score, s.data.tier, s.data.tier_reason ?? null, s.data.coverage,
-      s.data.confidence, s.data.display_percentile ?? null, JSON.stringify(s.data.contributions), m.rules_version, Number(m.population_size), m.batch_date])));
+      s.data.coverage_label, s.data.confidence, s.data.display_percentile ?? null, JSON.stringify(s.data.contributions), m.rules_version, Number(m.population_size), m.batch_date])));
   stmts.push(...inserts("signal_events",
     ["batch_id", "event_id", "company_id", "event_type", "event_date", "facts", "source_urls", "confidence"],
     r.events.map((e) => [m.batch_id, e.event_id, e.company_id, e.event_type, e.event_date ?? null, JSON.stringify(e.facts), JSON.stringify(e.source_urls), e.confidence])));

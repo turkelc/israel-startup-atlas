@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS company_scores (
   tier INTEGER,
   tier_reason TEXT,
   coverage REAL NOT NULL,
+  coverage_label TEXT NOT NULL,
   confidence TEXT NOT NULL,
   display_percentile REAL,
   contributions TEXT NOT NULL,

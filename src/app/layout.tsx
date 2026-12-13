@@ -4,6 +4,7 @@ import Link from "next/link";
 import Script from "next/script";
 import { Github, Linkedin } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
+import { hasLiveSignalsBatch } from "@/lib/signals-source";
 
 // Analytics: set NEXT_PUBLIC_GA_ID in Vercel to a Tag Manager container (GTM-XXXXXXX) or a GA4 ID (G-XXXXXXXXXX); nothing loads when empty
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID;
@@ -21,7 +22,7 @@ export const metadata: Metadata = {
   twitter: { card: "summary", title: "Israel Startup Atlas", description: DESCRIPTION, images: ["/brand/primary-logo.png"] },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
@@ -46,7 +47,7 @@ export default function RootLayout({
             </Script>
           </>
         ) : null}
-        <Navbar />
+        <Navbar showSignals={await hasLiveSignalsBatch()} />
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {children}
         </main>

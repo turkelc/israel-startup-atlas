@@ -88,7 +88,7 @@ function writeProcessed_(batchId, batch) {
       h.countries.map(function (x) { return x.country + " " + x.jobs; }).join(", "),
       c.inputs.exec_roles.map(function (r) { return r.title; }).join(" | "),
       lr ? lr.type + " " + lr.date + (lr.amount_usd ? " $" + Math.round(lr.amount_usd / 1e6) + "M" : "") : "",
-      cellJson_(s), cellJson_(c.inputs),
+      cellJson_(s), cellJson_(c.inputs), s.growth.coverage_label,
     ];
   });
   if (rows.length) sh.getRange(2, 1, rows.length, rows[0].length).setValues(rows);

@@ -33,7 +33,7 @@ export default async function SignalsPage() {
             <span>Scoring rules {data.batch.rulesVersion}</span>
             <span>Data as of {formatDate((data.batch.jobsAsOf ?? data.batch.batchDate).slice(0, 10))}</span>
             <span>{data.companies.length} of {data.batch.populationSize} companies scored</span>
-            {data.hiddenCount > 0 && <span>{data.hiddenCount} hidden: too little data for a score</span>}
+            {data.hiddenCount > 0 && <span>{data.hiddenCount} hidden: no funding or job data</span>}
           </div>
 
           {data.recentlyFunded.length > 0 && (

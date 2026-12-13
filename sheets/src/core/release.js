@@ -21,7 +21,7 @@ var AtlasRelease = (function () {
       rows.push(["company", "inputs", c.company_id, JSON.stringify({ company_id: c.company_id, slug: c.slug, name: c.name, inputs: c.inputs })]);
       Object.keys(c.scores).sort().forEach(function (k) {
         var s = c.scores[k];
-        rows.push(["score", k, c.company_id, JSON.stringify({ score: s.score, tier: s.tier, tier_reason: s.tier_reason, coverage: s.coverage, confidence: s.confidence, contributions: s.contributions, display_percentile: s.display_percentile })]);
+        rows.push(["score", k, c.company_id, JSON.stringify({ score: s.score, tier: s.tier, tier_reason: s.tier_reason, coverage: s.coverage, coverage_label: s.coverage_label, confidence: s.confidence, contributions: s.contributions, display_percentile: s.display_percentile })]);
       });
     });
     events.forEach(function (e) { rows.push(["event", e.event_id, e.company_id, JSON.stringify(e)]); });

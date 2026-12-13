@@ -24,8 +24,9 @@ Atlas DB ──GET /api/signals/source──▶ Google Sheet + bound Apps Script
   one, the checksum and visible companies. It recomputes every score and tier from the stored inputs with the
   release's own rules, and rebuilds and validates every brief. It writes everything in one transaction and moves
   `signals_live_batch`.
-- **Site** (`src/app/signals`, `src/lib/signals-queries.ts`): the live batch only. Companies with too little data
-  are hidden and counted.
+- **Site** (`src/app/signals`, `src/lib/signals-queries.ts`): the live batch only. Funding-only scores are labeled
+  "Funding data only"; companies with no funding or job data are hidden and counted. The navbar link appears once
+  a batch has been imported.
 
 ## Guarantees
 - Every score row carries `rules_version`, `population_size` and `batch_date`. Scores are comparable only

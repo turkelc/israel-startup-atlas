@@ -237,7 +237,17 @@ var AtlasScoring = (function () {
     return { value: null, evidence: parts.reduce(function (a, p) { return a.concat(p.evidence); }, []), dated: null };
   }
 
-  function scoreGroups(groups, inp, rules, ctx) {
+  /** Which data a score rests on, for display: "Full data", "Funding data only", "Partial data (missing: …)", "No data". */
+  function coverageLabel(contributions) {
+    var avail = contributions.filter(function (c) { return c.value !== null; });
+    if (!avail.length) return "No data";
+    if (avail.length === contributions.length) return "Full data";
+    if (avail.every(function (c) { return /funding/.test(c.signal); })) return "Funding data only";
+    return "Partial data (missing: " + contributions.filter(function (c) { return c.value === null; }).map(function (c) { return c.label || c.group; }).join(", ") + ")";
+  }
+
+  /** minCoverage: share of the weight that must have data for a score (default params.min_coverage_score). */
+  function scoreGroups(groups, inp, rules, ctx, minCoverage) {
     var totalW = 0, availW = 0, sum = 0;
     var contributions = groups.map(function (g) {
       var w = Number(g.weight);
@@ -249,8 +259,9 @@ var AtlasScoring = (function () {
     });
     var coverage = totalW ? availW / totalW : 0;
     contributions.forEach(function (c) { c.points = c.value === null || !availW ? null : round((100 * c.weight * c.value) / availW, 2); });
-    var score = coverage >= Number(rules.params.min_coverage_score) && availW ? round((100 * sum) / availW, 1) : null;
-    return { score: score, coverage: round(coverage, 3), contributions: contributions };
+    var min = minCoverage === undefined ? Number(rules.params.min_coverage_score) : Number(minCoverage);
+    var score = coverage >= min && availW ? round((100 * sum) / availW, 1) : null;
+    return { score: score, coverage: round(coverage, 3), coverage_label: coverageLabel(contributions), contributions: contributions };
   }
 
   function tierFor(result, inp, rules, ctx) {
@@ -290,7 +301,8 @@ var AtlasScoring = (function () {
   function scoreCompany(inp, rules, ctx) {
     var scores = {};
     Object.keys(rules.groups).forEach(function (key) {
-      var r = scoreGroups(rules.groups[key], inp, rules, ctx);
+      var P = rules.params;
+      var r = scoreGroups(rules.groups[key], inp, rules, ctx, key === "growth" && P.min_coverage_growth !== undefined ? P.min_coverage_growth : P.min_coverage_score);
       if (key !== "growth") {
         var t = tierFor(r, inp, rules, ctx);
         r.tier = t.tier;
@@ -410,7 +422,7 @@ var AtlasScoring = (function () {
     if (!num("half_life_months") || P.half_life_months <= 0) errors.push("half_life_months must be > 0");
     if (!num("web_job_weight") || P.web_job_weight < 0 || P.web_job_weight > 1) errors.push("web_job_weight must be between 0 and 1");
     if (!num("recent_posting_share") || P.recent_posting_share < 0 || P.recent_posting_share > 1) errors.push("recent_posting_share must be between 0 and 1");
-    ["min_coverage_score", "min_coverage_tier"].forEach(function (k) { if (!num(k) || P[k] < 0 || P[k] > 1) errors.push(k + " must be between 0 and 1"); });
+    ["min_coverage_score", "min_coverage_growth", "min_coverage_tier"].forEach(function (k) { if (!num(k) || P[k] < 0 || P[k] > 1) errors.push(k + " must be between 0 and 1"); });
     if (!(P.tier1_min > P.tier2_min && P.tier2_min > P.tier3_min && P.tier3_min > 0 && P.tier1_min <= 100)) errors.push("tier thresholds must satisfy 100 ≥ tier1 > tier2 > tier3 > 0");
     Object.keys(P).filter(function (k) { return k.indexOf("stage:") === 0; }).forEach(function (k) { if (!num(k) || P[k] < 0 || P[k] > 1) errors.push(k + " must be between 0 and 1"); });
 
@@ -450,7 +462,7 @@ var AtlasScoring = (function () {
 
   return {
     logNorm: logNorm, recency: recency, monthsBetween: monthsBetween, parseDate: parseDate,
-    buildCompanyInputs: buildCompanyInputs, evalExpression: evalExpression, scoreGroups: scoreGroups, scoreCompany: scoreCompany, batchContext: batchContext,
+    buildCompanyInputs: buildCompanyInputs, evalExpression: evalExpression, scoreGroups: scoreGroups, scoreCompany: scoreCompany, batchContext: batchContext, coverageLabel: coverageLabel,
     scoreBatch: scoreBatch, compareBatches: compareBatches, validateRules: validateRules, KNOWN_SIGNALS: KNOWN_SIGNALS,
   };
 })();

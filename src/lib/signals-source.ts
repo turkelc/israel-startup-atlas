@@ -143,6 +143,15 @@ export async function buildSignalsSource(now = new Date()): Promise<SignalsSourc
 }
 
 /** The batch the site shows (set by the importer), for Apps Script to mark a release as imported. */
+/** For the navbar: true once a batch has been imported. False on any error (for example a missing table). */
+export async function hasLiveSignalsBatch(): Promise<boolean> {
+  try {
+    return Boolean((await signalsStatus()).live_batch_id);
+  } catch {
+    return false;
+  }
+}
+
 export async function signalsStatus(): Promise<{ live_batch_id: string | null }> {
   const [row] = await db.select().from(meta).where(eq(meta.key, "signals_live_batch"));
   return { live_batch_id: row?.value ?? null };

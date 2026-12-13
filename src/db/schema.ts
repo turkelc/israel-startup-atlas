@@ -309,6 +309,7 @@ export const companyScores = sqliteTable("company_scores", {
   tier: integer("tier"),
   tierReason: text("tier_reason"),
   coverage: real("coverage").notNull(),
+  coverageLabel: text("coverage_label").notNull(), // "Full data", "Funding data only", "Partial data (missing: …)"
   confidence: text("confidence").notNull(),
   displayPercentile: real("display_percentile"),
   contributions: text("contributions").notNull(), // JSON

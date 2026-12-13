@@ -66,7 +66,17 @@ test("confirmed zero gives hiring activity 0; missing coverage is unavailable, n
   const hf = byId(b, 2).scores.growth.contributions.find((c) => c.group === "hiring");
   assert.equal(hf.value, null);
   assert.equal(byId(b, 2).scores.growth.coverage, 0.4, "only funding (40) is available");
-  assert.equal(byId(b, 2).scores.growth.score, null, "below the 60% minimum coverage: no score");
+  assert.equal(byId(b, 1).scores.growth.coverage_label, "Full data");
+  assert.notEqual(byId(b, 2).scores.growth.score, null, "funding alone is enough for a Growth score (min_coverage_growth 0.4)");
+  assert.equal(byId(b, 2).scores.growth.coverage_label, "Funding data only");
+  for (const k of ["gtm_digital_advertising", "gtm_cloud_infrastructure", "gtm_recruitment"]) {
+    const s = byId(b, 2).scores[k];
+    assert.ok(s.score === null || s.coverage >= 0.6, k + ": GTM scores keep the 60% minimum");
+    assert.equal(s.tier, null, k + ": no tier on funding data only");
+  }
+  const none = S.scoreBatch(source([company(3, { coverage: { state: "failed", source: "lever", last_success_at: null, last_attempt_at: AS_OF } })], [], []), rules);
+  assert.equal(byId(none, 3).scores.growth.score, null, "no funding and no hiring data: no score");
+  assert.equal(byId(none, 3).scores.growth.coverage_label, "No data");
 });
 
 test("missing groups are excluded and the remaining weights renormalized", () => {

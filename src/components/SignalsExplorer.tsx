@@ -75,7 +75,7 @@ export function SignalDetail({ c, labels }: { c: SignalCompany; labels: Record<s
         </ul>
         <div className="pt-2">
           <div className="text-[11px] font-semibold text-slate-700 mb-1">
-            Growth score {c.growth.score === null ? "–" : Math.round(c.growth.score)} · confidence {c.growth.confidence} · {Math.round(c.growth.coverage * 100)}% of weight has data
+            Growth score {c.growth.score === null ? "–" : Math.round(c.growth.score)} · {c.growth.coverageLabel} ({Math.round(c.growth.coverage * 100)}% of weight has data) · confidence {c.growth.confidence}
           </div>
           <Contributions view={c.growth} />
         </div>
@@ -207,7 +207,14 @@ export function SignalsExplorer({ companies, labels, rulesVersion }: { companies
                       {c.stage}
                       {c.status !== "Active" && <div className="text-[11px] text-slate-400">{c.status}</div>}
                     </td>
-                    <td className="py-3 px-3"><ScoreBar score={c.growth.score} /></td>
+                    <td className="py-3 px-3">
+                      <ScoreBar score={c.growth.score} />
+                      {c.growth.coverageLabel !== "Full data" && (
+                        <div className="text-[10px] text-amber-700 text-right mt-0.5" title="Share of the score's weight with data">
+                          {c.growth.coverageLabel}
+                        </div>
+                      )}
+                    </td>
                     {GTM.map((k) => <td key={k} className="py-3 px-3 text-center"><TierPill tier={c.gtm[k]?.tier ?? null} /></td>)}
                     <td className="py-3 px-4 text-slate-600">{c.growth.confidence}</td>
                   </tr>
