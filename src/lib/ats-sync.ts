@@ -5,6 +5,8 @@ import { companies, jobPostings, syncLogs } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
 import { isIsraelLocation, israelPlaceIn } from "./format";
 import { stripTrackingParams } from "./url-clean";
+import { newRunId, syncOutcome, type SyncOutcome } from "./job-history";
+import { recordJobSync } from "./job-history-db";
 
 export interface NormalizedJob {
   externalId: string;
@@ -27,6 +29,8 @@ export interface CompanySyncReport {
   israelCount: number;
   discoveredFrom?: string;
   error?: string;
+  outcome?: SyncOutcome; // for the job archive: ok | empty | failed | no_source
+  historyError?: string; // the archive write failed (the job sync itself is unaffected)
 }
 
 const REQUEST_HEADERS = {
@@ -683,8 +687,10 @@ export async function discoverAndScanCareerPage(
 }
 
 export async function syncCompanyJobs(
-  companySlug: string
+  companySlug: string,
+  opts: { runId?: string } = {}
 ): Promise<CompanySyncReport> {
+  const runId = opts.runId ?? newRunId();
   await ensureSeeded();
   const [company] = await db
     .select()
@@ -699,34 +705,61 @@ export async function syncCompanyJobs(
   let boardToken = company.atsBoardToken || "";
   let jobs: NormalizedJob[] = [];
   let discoveredFrom: string | undefined;
+  // For the job archive: did the configured ATS API answer? (An empty answer confirms zero open jobs.)
+  const configuredProvider = provider || null;
+  let apiCalled = false;
+  let apiFailed = false;
+  let apiError: string | undefined;
+  let carriedFirstSeen = new Map<string, string>();
+
+  // Writes the archive rows; never changes the sync's own result.
+  const finish = async (report: CompanySyncReport, outcome: SyncOutcome, source: string | null, note?: string) => {
+    report.outcome = outcome;
+    try {
+      await recordJobSync({ companyId: company.id, runId, outcome, source, jobs: outcome === "ok" ? jobs : [], carriedFirstSeen, note });
+    } catch (err) {
+      report.historyError = err instanceof Error ? err.message : String(err);
+      console.warn(`job archive: ${company.slug}: ${report.historyError}`);
+    }
+    return report;
+  };
 
   try {
     // Stage 1: Try configured direct ATS API first
     if (provider && boardToken) {
       try {
         if (provider === "greenhouse") {
+          apiCalled = true;
           jobs = await fetchGreenhouseJobs(boardToken);
         } else if (provider === "lever") {
+          apiCalled = true;
           jobs = await fetchLeverJobs(boardToken);
         } else if (provider === "ashby") {
+          apiCalled = true;
           jobs = await fetchAshbyJobs(boardToken);
         } else if (provider === "comeet") {
           if (company.atsComeetUid && company.atsComeetToken) {
+            apiCalled = true;
             jobs = await fetchComeetApiJobs(
               company.atsComeetUid,
               company.atsComeetToken
             );
           } else if (boardToken.includes("comeet.com/jobs/")) {
+            apiCalled = true;
             const res = await fetchComeetHostedPage(boardToken);
             jobs = res.jobs;
           }
         } else if (provider === "workable") {
+          apiCalled = true;
           jobs = await fetchWorkableJobs(boardToken);
         } else if (provider === "smartrecruiters") {
+          apiCalled = true;
           jobs = await fetchSmartRecruitersJobs(boardToken);
         }
-      } catch {
+      } catch (err) {
         jobs = [];
+        apiFailed = true;
+        apiError = err instanceof Error ? err.message : String(err);
       }
     }
 
@@ -769,8 +802,12 @@ export async function syncCompanyJobs(
       }
     }
 
+    const outcome = syncOutcome({ jobsFound: jobs.length, apiCalled, apiFailed });
+    const outcomeSource = outcome === "ok" ? jobs[0].atsProvider : outcome === "no_source" ? null : configuredProvider;
+    const outcomeNote = apiFailed ? `ATS API error: ${apiError}` : undefined;
+
     if (jobs.length === 0 && !provider) {
-      return {
+      return finish({
         companySlug: company.slug,
         companyName: company.name,
         provider: "web",
@@ -778,7 +815,7 @@ export async function syncCompanyJobs(
         status: "ok",
         fetchedCount: 0,
         israelCount: 0,
-      };
+      }, outcome, outcomeSource, outcomeNote);
     }
 
     const now = new Date().toISOString();
@@ -790,6 +827,7 @@ export async function syncCompanyJobs(
         .from(jobPostings)
         .where(eq(jobPostings.companyId, company.id));
       const firstSeen = new Map(previous.map((p) => [p.externalId, p.firstSeenAt ?? p.syncedAt]));
+      carriedFirstSeen = firstSeen;
 
       await db
         .delete(jobPostings)
@@ -820,7 +858,7 @@ export async function syncCompanyJobs(
 
       const israelCount = uniqueJobs.filter((j) => j.isIsrael).length;
 
-      return {
+      return finish({
         companySlug: company.slug,
         companyName: company.name,
         provider: provider || "web",
@@ -829,10 +867,10 @@ export async function syncCompanyJobs(
         fetchedCount: uniqueJobs.length,
         israelCount,
         discoveredFrom,
-      };
+      }, outcome, outcomeSource, outcomeNote);
     }
 
-    return {
+    return finish({
       companySlug: company.slug,
       companyName: company.name,
       provider: provider || "web",
@@ -840,9 +878,10 @@ export async function syncCompanyJobs(
       status: "ok",
       fetchedCount: 0,
       israelCount: 0,
-    };
+    }, outcome, outcomeSource, outcomeNote);
   } catch (err) {
-    return {
+    const message = err instanceof Error ? err.message : String(err);
+    return finish({
       companySlug: company.slug,
       companyName: company.name,
       provider: provider || "web",
@@ -850,8 +889,8 @@ export async function syncCompanyJobs(
       status: "error",
       fetchedCount: 0,
       israelCount: 0,
-      error: err instanceof Error ? err.message : String(err),
-    };
+      error: message,
+    }, "failed", configuredProvider, `sync error: ${message}`);
   }
 }
 
@@ -866,10 +905,11 @@ export async function syncAllCompanyJobs() {
   // Run in batches of 5 to avoid overwhelming outbound connections
   const reports: CompanySyncReport[] = [];
   const batchSize = 5;
+  const runId = newRunId(); // one id for the whole run, recorded per company in job_sync_runs
   for (let i = 0; i < targets.length; i += batchSize) {
     const batch = targets.slice(i, i + batchSize);
     const batchReports = await Promise.all(
-      batch.map((c) => syncCompanyJobs(c.slug))
+      batch.map((c) => syncCompanyJobs(c.slug, { runId }))
     );
     reports.push(...batchReports);
   }
@@ -887,7 +927,8 @@ export async function syncAllCompanyJobs() {
     syncType: "ats_jobs",
     status,
     itemsProcessed: totalJobs,
-    message: `Auto-scanned ${succeeded.length}/${reports.length} company career boards (${totalJobs} open jobs).`,
+    message: `Auto-scanned ${succeeded.length}/${reports.length} company career boards (${totalJobs} open jobs).` +
+      ` Job archive: run ${runId}, ${reports.filter((r) => !r.historyError).length} recorded, ${reports.filter((r) => r.historyError).length} failed.`,
     createdAt: new Date().toISOString(),
   });
 

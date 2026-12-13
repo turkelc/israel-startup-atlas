@@ -171,6 +171,71 @@ export const jobPostings = sqliteTable(
   ]
 );
 
+// Job archive (hiring history). DDL: src/db/job-archive-ddl.ts; written by src/lib/job-history-db.ts after each
+// company's job sync. job_postings above stays the list of open jobs the site shows.
+export const jobHistory = sqliteTable(
+  "job_history",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    companyId: integer("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    source: text("source").notNull(), // the job's ats_provider (greenhouse, comeet, web, ...)
+    jobKey: text("job_key").notNull(), // stable key: "id:<provider id>" or "u:<sha1 of normalized URL + title>"
+    externalId: text("external_id").notNull(),
+    title: text("title").notNull(),
+    department: text("department"),
+    location: text("location").notNull(),
+    country: text("country"), // ISO 3166 alpha-2 when the location names one country
+    isIsrael: integer("is_israel").notNull().default(0),
+    applyUrl: text("apply_url").notNull(),
+    postedAt: text("posted_at"),
+    firstSeenAt: text("first_seen_at").notNull(),
+    lastSeenAt: text("last_seen_at").notNull(),
+    missedSyncs: integer("missed_syncs").notNull().default(0),
+    closedAt: text("closed_at"), // run time at which the closure was confirmed
+    reopenedCount: integer("reopened_count").notNull().default(0),
+  },
+  (table) => [uniqueIndex("job_history_key_idx").on(table.companyId, table.source, table.jobKey)]
+);
+
+export const jobEvents = sqliteTable("job_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  jobHistoryId: integer("job_history_id").notNull().references(() => jobHistory.id, { onDelete: "cascade" }),
+  companyId: integer("company_id").notNull(),
+  eventType: text("event_type").notNull(), // opened | closed | reopened
+  occurredAt: text("occurred_at").notNull(),
+  runId: text("run_id").notNull(),
+  detail: text("detail"),
+});
+
+export const jobSyncRuns = sqliteTable(
+  "job_sync_runs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    runId: text("run_id").notNull(),
+    companyId: integer("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    source: text("source"),
+    outcome: text("outcome").notNull(), // ok | empty | failed | no_source
+    jobsFound: integer("jobs_found").notNull().default(0),
+    startedAt: text("started_at").notNull(),
+    note: text("note"),
+  },
+  (table) => [uniqueIndex("job_sync_runs_run_company_idx").on(table.runId, table.companyId)]
+);
+
+export const jobSyncStatus = sqliteTable("job_sync_status", {
+  companyId: integer("company_id").primaryKey().references(() => companies.id, { onDelete: "cascade" }),
+  lastRunId: text("last_run_id").notNull(),
+  source: text("source"),
+  outcome: text("outcome").notNull(),
+  jobsFound: integer("jobs_found").notNull().default(0),
+  lastAttemptAt: text("last_attempt_at").notNull(),
+  lastSuccessAt: text("last_success_at"), // last ok or empty
+  holdSource: text("hold_source"), // closure guard: a large drop waits for N identical refreshes
+  holdKeysHash: text("hold_keys_hash"),
+  holdConfirmations: integer("hold_confirmations").notNull().default(0),
+  note: text("note"),
+});
+
 export const newsSignals = sqliteTable("news_signals", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   title: text("title").notNull(),
