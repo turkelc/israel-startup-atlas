@@ -14,3 +14,5 @@ data/*.sql
 .DS_Store
 atlas-dump.sql
 dump.sql
+data/backups/
+data/cache/
