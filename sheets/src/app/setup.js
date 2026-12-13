@@ -45,7 +45,7 @@ var PARAM_META = {
 
 var OVERVIEW_ROWS = [
   "Last source refresh", "Source data as of (jobs)", "Source data as of (funding)", "Companies in source", "Source hash",
-  "Current batch", "Batch rules version", "Batch status", "Classification coverage", "Last QA result",
+  "Current batch", "Batch rules version", "Batch status", "Classification coverage", "Last QA result", "Released batch",
   "Live batch on Atlas", "Active rules version", "Pending reviews",
 ];
 
