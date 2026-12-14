@@ -70,9 +70,9 @@ export default function AboutPage() {
       </section>
 
       <section id="growth-signals" className="space-y-3 scroll-mt-20">
-        <h2 className="text-lg font-semibold text-navy">Growth Signals</h2>
+        <h2 className="text-lg font-semibold text-navy">Growth Signals for GTM Intelligence</h2>
         <p className="text-sm text-slate-600 leading-relaxed">
-          The <Link href="/signals" className="text-blue-600 hover:underline">Growth Signals</Link> page scores companies
+          The <Link href="/signals" className="text-blue-600 hover:underline">Growth Signals for GTM Intelligence</Link> page scores companies
           from facts the atlas already holds: sourced funding rounds and open jobs read from company career pages.
         </p>
         <ul className="list-disc pl-5 space-y-1.5 text-sm text-slate-600 leading-relaxed">

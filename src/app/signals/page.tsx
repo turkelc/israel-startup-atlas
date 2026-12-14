@@ -4,17 +4,19 @@ import { getSignalsPage } from "@/lib/signals-queries";
 import { SignalsExplorer } from "@/components/SignalsExplorer";
 import { CompanyLogo } from "@/components/CompanyLogo";
 import { formatDate } from "@/lib/format";
+import { scoringEmbedUrl } from "@/lib/signals-embed";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Growth Signals" };
+export const metadata: Metadata = { title: "Growth Signals for GTM Intelligence" };
 
 export default async function SignalsPage() {
   const data = await getSignalsPage();
+  const embedUrl = scoringEmbedUrl();
 
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-xl font-bold text-slate-900">Growth Signals</h1>
+        <h1 className="text-xl font-bold text-slate-900">Growth Signals for GTM Intelligence</h1>
         <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">
           Which Israeli startups show signs of growth, from sourced funding rounds and open jobs. Observed facts link to
           their source; relevance for a product category is inferred from those facts and never means a company plans to
@@ -57,6 +59,26 @@ export default async function SignalsPage() {
           )}
 
           <SignalsExplorer companies={data.companies} labels={data.labels} rulesVersion={data.batch.rulesVersion} />
+
+          {embedUrl && (
+            <section id="customize" className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+              <div className="p-4 pb-0">
+                <h2 className="text-sm font-semibold text-slate-900">Customize the scoring</h2>
+                <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">
+                  Set your own weights and see the ranking change. It runs on Google Apps Script and reads the same
+                  published release. <a href={embedUrl} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">Open full page</a>
+                </p>
+              </div>
+              <iframe
+                src={embedUrl}
+                title="Customize the scoring"
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                className="w-full border-0 block"
+                style={{ height: 900 }}
+              />
+            </section>
+          )}
         </>
       )}
     </div>

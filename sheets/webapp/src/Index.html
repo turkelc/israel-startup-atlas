@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <base target="_blank" />
+    <?!= include_("Styles") ?>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <div class="eyebrow">Growth Signals for GTM Intelligence</div>
+        <h1>Customize the scoring</h1>
+        <p>Set your own weights and see how the ranking of Israeli startups changes. Everything is computed in your browser from the latest published release, with the same scoring code as the official scores.</p>
+        <p class="stack">Built with Google Apps Script · rules managed in Google Sheets · <a id="rules-link-top" href="#">Published rules</a> · <a id="source-link-top" href="#">Source code</a></p>
+        <div class="meta" id="meta"></div>
+      </header>
+
+      <div class="note">
+        <strong>Heuristic scores, not purchase intent.</strong> A score combines observed facts (sourced funding rounds, open jobs) with
+        relevance inferred from them. It does not mean a company plans to buy anything, and scores are comparable only within the same rules version.
+      </div>
+
+      <div class="layout" id="app">
+        <aside class="panel controls">
+          <div class="section">
+            <span class="label">Score</span>
+            <div class="seg" id="types" role="group" aria-label="Score type"></div>
+          </div>
+          <div class="section">
+            <span class="label">Weights</span>
+            <div id="weights"></div>
+            <div class="total"><span>Total <b id="total">0</b> <span id="total-note"></span></span><button class="btn" id="reset" type="button">Reset to published</button></div>
+            <div class="hint">Weights are relative: they are scaled to 100, so only their proportions matter. A group without data for a company is left out and the rest is rescaled.</div>
+          </div>
+          <div class="section">
+            <label class="label" for="sector">Sector</label>
+            <select id="sector"></select>
+            <label class="label" for="stage">Funding stage</label>
+            <select id="stage"></select>
+          </div>
+        </aside>
+
+        <section>
+          <div class="summary"><span id="summary"></span><span id="changed"></span></div>
+          <div class="list" id="list"></div>
+          <button class="btn more" id="more" type="button" hidden>Show more</button>
+        </section>
+      </div>
+
+      <footer>
+        <span>Built with Google Apps Script</span>
+        <a id="rules-link" href="#">Published scoring rules (view only)</a>
+        <a id="source-link" href="#">Source code (/sheets)</a>
+        <a id="atlas-link" href="#">Israel Startup Atlas</a>
+      </footer>
+    </div>
+
+    <script>
+      var DATA = <?!= payloadJson ?>;
+      var CONFIG = <?!= configJson ?>;
+    </script>
+    <?!= include_("ScoringBundle") ?>
+    <?!= include_("App") ?>
+  </body>
+</html>
