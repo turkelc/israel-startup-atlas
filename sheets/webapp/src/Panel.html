@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <base target="_blank" />
+    <?!= include_("Styles") ?>
+    <style>
+      html, body { background: #fff; }
+      .wrap.panel-wrap { max-width: none; padding: 12px 14px 10px; }
+      .panel-wrap .label { margin-top: 0; }
+      .panel-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+      .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+      .btn.primary:hover:not(:disabled) { background: var(--blue-dark); }
+      .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+      .status { min-height: 16px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+      .status.ok { color: #047857; }
+      .notice { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--blue-50); border: 1px solid var(--blue-100); font-size: 11px; color: var(--navy); }
+      .stack { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--muted); line-height: 1.5; }
+      .stack a { font-weight: 600; }
+      .weight { margin-bottom: 8px; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap panel-wrap">
+      <div id="panel">
+        <span class="label">Score</span>
+        <div class="seg" id="types" role="group" aria-label="Score type"></div>
+        <span class="label" style="margin-top: 12px">Weights</span>
+        <div id="weights"></div>
+        <div class="total"><span>Total <b id="total">0</b> <span id="total-note"></span></span></div>
+        <div class="panel-actions">
+          <button class="btn" id="reset" type="button">Reset to published</button>
+          <button class="btn primary" id="apply" type="button">Apply weights</button>
+        </div>
+        <div class="status" id="status" role="status" aria-live="polite"></div>
+        <div class="notice" id="notice" hidden></div>
+      </div>
+      <div class="stack">
+        Built with Google Apps Script · rules managed in Google Sheets ·
+        <a id="rules-link" href="#">Published rules</a> · <a id="source-link" href="#">Source code</a>
+      </div>
+    </div>
+    <script>
+      var DATA = <?!= payloadJson ?>;
+      var CONFIG = <?!= configJson ?>;
+    </script>
+    <?!= include_("ScoringBundle") ?>
+    <script>
+      // The control panel: picks a score type and weights and sends them to the Atlas page that embeds it.
+      // It only posts to CONFIG.atlasOrigin (never "*"); the Atlas validates every message again.
+      (function () {
+        var X = AtlasExplorer;
+        var MESSAGE_TYPE = "atlas-signals-weights";
+        var SHORT = { growth: "Growth", gtm_digital_advertising: "Digital Advertising", gtm_cloud_infrastructure: "Cloud Infrastructure", gtm_recruitment: "Recruitment" };
+        var ORDER = ["growth", "gtm_digital_advertising", "gtm_cloud_infrastructure", "gtm_recruitment"];
+        var $ = function (id) { return document.getElementById(id); };
+        var esc = function (s) {
+          return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; });
+        };
+        $("rules-link").href = CONFIG.selfUrl + "?page=rules";
+        $("source-link").href = CONFIG.sourceUrl;
+
+        function notice(text) { $("notice").hidden = !text; $("notice").textContent = text || ""; }
+        if (!DATA.ok) {
+          $("panel").innerHTML = '<div class="notice">' + esc(DATA.error) + "</div>";
+          return;
+        }
+
+        var rules = DATA.rules;
+        var init = CONFIG.init;
+        var types = ORDER.filter(function (k) { return rules.groups[k]; });
+        var state = { type: init.score, weights: {} };
+        types.forEach(function (k) { state.weights[k] = X.publishedWeights(rules, k); });
+        state.weights[init.score] = init.weights;
+
+        var embedded = window.top !== window.self;
+        var sameRules = !init.atlasRulesVersion || init.atlasRulesVersion === DATA.release.rules_version;
+        var enabled = embedded && init.available && sameRules && !!CONFIG.atlasOrigin;
+        if (!embedded) notice("This panel controls the ranking on the Atlas Growth Signals page.");
+        else if (!init.available) notice("Custom weights are available from the next release.");
+        else if (!sameRules) notice("Custom weights are available once the Atlas shows the latest release (rules " + DATA.release.rules_version + ").");
+
+        function published() { return X.publishedWeights(rules, state.type); }
+        function isChanged() {
+          var p = published(), w = state.weights[state.type];
+          return Object.keys(p).some(function (id) { return Number(w[id]) !== p[id]; });
+        }
+        function total() {
+          var w = state.weights[state.type];
+          return Object.keys(w).reduce(function (s, k) { return s + Number(w[k]); }, 0);
+        }
+
+        $("types").innerHTML = types.map(function (k) {
+          return '<button type="button" data-type="' + esc(k) + '" aria-pressed="' + (k === state.type) + '">' + esc(SHORT[k] || (rules.labels || {})[k] || k) + "</button>";
+        }).join("");
+        $("types").addEventListener("click", function (e) {
+          var b = e.target.closest("button[data-type]");
+          if (!b) return;
+          state.type = b.getAttribute("data-type");
+          Array.prototype.forEach.call($("types").children, function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+          renderWeights();
+          status("");
+        });
+
+        function renderWeights() {
+          var p = published(), w = state.weights[state.type];
+          $("weights").innerHTML = rules.groups[state.type].map(function (g) {
+            return '<div class="weight"><div class="weight-head"><span>' + esc(g.label || g.id) + '</span><span class="val' + (Number(w[g.id]) !== p[g.id] ? " changed" : "") + '" id="v-' + esc(g.id) + '">' + esc(w[g.id]) + "</span></div>" +
+              '<input type="range" min="0" max="100" step="1" value="' + esc(w[g.id]) + '" data-group="' + esc(g.id) + '" aria-label="Weight: ' + esc(g.label || g.id) + '"' + (enabled ? "" : " disabled") + " /></div>";
+          }).join("");
+          update();
+        }
+        $("weights").addEventListener("input", function (e) {
+          var id = e.target.getAttribute("data-group");
+          if (!id) return;
+          state.weights[state.type][id] = Number(e.target.value);
+          var v = $("v-" + id);
+          v.textContent = e.target.value;
+          v.className = "val" + (Number(e.target.value) !== published()[id] ? " changed" : "");
+          update();
+          status("");
+        });
+        function update() {
+          var t = total();
+          $("total").textContent = t;
+          $("total-note").textContent = t === 100 ? "" : t === 0 ? "(set at least one weight)" : "(scaled to 100)";
+          $("apply").disabled = !enabled || t === 0;
+          $("reset").disabled = !enabled;
+        }
+        function status(text) { $("status").textContent = text; $("status").className = "status" + (text ? " ok" : ""); }
+
+        function send(message) {
+          message.type = MESSAGE_TYPE;
+          message.v = 1;
+          window.top.postMessage(message, CONFIG.atlasOrigin);
+        }
+        $("apply").addEventListener("click", function () {
+          if (!enabled || total() === 0) return;
+          var w = {};
+          Object.keys(state.weights[state.type]).forEach(function (id) { w[id] = Number(state.weights[state.type][id]); });
+          send({ action: "apply", score: state.type, rules_version: DATA.release.rules_version, weights: w });
+          status(isChanged() ? "Applied: the table shows your weights." : "Applied: these are the published weights.");
+        });
+        $("reset").addEventListener("click", function () {
+          if (!enabled) return;
+          types.forEach(function (k) { state.weights[k] = X.publishedWeights(rules, k); });
+          renderWeights();
+          send({ action: "reset" });
+          status("Back to the official scores.");
+        });
+
+        renderWeights();
+      })();
+    </script>
+  </body>
+</html>

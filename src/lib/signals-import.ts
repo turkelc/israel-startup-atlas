@@ -216,6 +216,8 @@ export function importStatements(r: CheckedRelease, importedAt: string): Stmt[] 
       "rules_version", "population_size", "batch_date"],
     r.scores.map((s) => [m.batch_id, s.company_id, s.score_type, s.data.score, s.data.tier, s.data.tier_reason ?? null, s.data.coverage,
       s.data.coverage_label, s.data.confidence, s.data.display_percentile ?? null, JSON.stringify(s.data.contributions), m.rules_version, Number(m.population_size), m.batch_date])));
+  stmts.push(...inserts("signal_inputs", ["batch_id", "company_id", "inputs"],
+    r.companies.map((c) => [m.batch_id, c.company_id, JSON.stringify(c.inputs)])));
   stmts.push(...inserts("signal_events",
     ["batch_id", "event_id", "company_id", "event_type", "event_date", "facts", "source_urls", "confidence"],
     r.events.map((e) => [m.batch_id, e.event_id, e.company_id, e.event_type, e.event_date ?? null, JSON.stringify(e.facts), JSON.stringify(e.source_urls), e.confidence])));

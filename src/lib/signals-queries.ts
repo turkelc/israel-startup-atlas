@@ -5,7 +5,7 @@
  */
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { accountBriefs, companies, companyScores, meta, signalBatches, signalEvents } from "@/db/schema";
+import { accountBriefs, companies, companyScores, meta, signalBatches, signalEvents, signalInputs } from "@/db/schema";
 import { fundingStage } from "./format";
 
 export type Evidence = { text: string; url: string | null };
@@ -24,8 +24,13 @@ export type SignalCompany = {
 };
 export type SignalsBatch = { id: string; rulesVersion: string; batchDate: string; jobsAsOf: string | null; populationSize: number; importedAt: string };
 export type RecentFunding = { slug: string; name: string; domain: string; date: string; text: string; url: string | null };
+/** What the browser needs to rescore (no classification rules: scoring uses the stored, classified inputs). */
+export type ScoringRules = { version: string; params: Record<string, unknown>; functions: string[]; labels: Record<string, string>; groups: Record<string, { id: string; label: string; signal: string; weight: number }[]> };
 export type SignalsPage = {
   batch: SignalsBatch | null;
+  rules: ScoringRules | null;
+  /** True when the live batch has stored inputs (signal_inputs), so custom weights can be applied. */
+  customAvailable: boolean;
   labels: Record<string, string>;
   companies: SignalCompany[];
   hiddenCount: number;
@@ -33,7 +38,7 @@ export type SignalsPage = {
 };
 
 export const GTM_KEYS = ["gtm_digital_advertising", "gtm_cloud_infrastructure", "gtm_recruitment"] as const;
-const EMPTY: SignalsPage = { batch: null, labels: {}, companies: [], hiddenCount: 0, recentlyFunded: [] };
+const EMPTY: SignalsPage = { batch: null, rules: null, customAvailable: false, labels: {}, companies: [], hiddenCount: 0, recentlyFunded: [] };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const parse = <T,>(s: string | null, fallback: T): T => {
@@ -148,15 +153,55 @@ export async function getSignalsPage(): Promise<SignalsPage> {
     recentlyFunded.sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name));
 
     return {
+      rules: { version: rules.version, params: rules.params ?? {}, functions: rules.functions ?? [], labels: rules.labels ?? {}, groups: rules.groups ?? {} },
+      customAvailable: await hasInputs(liveId),
       batch: { id: b.batchId, rulesVersion: b.rulesVersion, batchDate: b.batchDate, jobsAsOf: b.jobsAsOf, populationSize: b.populationSize, importedAt: b.importedAt },
       labels: rules.labels ?? {},
       companies: shown,
       hiddenCount,
-      recentlyFunded: recentlyFunded.slice(0, 12),
+      recentlyFunded: recentlyFunded.slice(0, 6),
     };
   } catch (err) {
     // Tables not created yet (schema not applied): show the empty state rather than an error page.
     if (err instanceof Error && /no such table/i.test(err.message + String((err as any).cause ?? ""))) return EMPTY;
     throw err;
   }
+}
+
+/** Batches imported before signal_inputs existed have no rows (and before the migration, no table): no custom weights. */
+async function hasInputs(batchId: string): Promise<boolean> {
+  try {
+    const [row] = await db.select({ id: signalInputs.companyId }).from(signalInputs).where(eq(signalInputs.batchId, batchId)).limit(1);
+    return Boolean(row);
+  } catch {
+    return false;
+  }
+}
+
+export type SignalsInputs = { batchId: string; inputs: Record<string, unknown> };
+
+/**
+ * The live batch's scoring inputs for visible companies, for /api/signals/inputs. null: no live batch, a different
+ * live batch than asked for, or no stored inputs.
+ */
+export async function getSignalsInputs(batchId: string): Promise<SignalsInputs | null> {
+  const [live] = await db.select().from(meta).where(eq(meta.key, "signals_live_batch"));
+  if (!live?.value || live.value !== batchId) return null;
+  let rows: { id: number; inputs: string }[];
+  try {
+    rows = await db
+      .select({ id: signalInputs.companyId, inputs: signalInputs.inputs })
+      .from(signalInputs)
+      .innerJoin(companies, eq(companies.id, signalInputs.companyId))
+      .where(and(eq(signalInputs.batchId, batchId), isNull(companies.hiddenReason)));
+  } catch {
+    return null;
+  }
+  if (!rows.length) return null;
+  const inputs: Record<string, unknown> = {};
+  for (const r of rows) {
+    const v = parse<unknown>(r.inputs, null);
+    if (v) inputs[String(r.id)] = v;
+  }
+  return { batchId, inputs };
 }

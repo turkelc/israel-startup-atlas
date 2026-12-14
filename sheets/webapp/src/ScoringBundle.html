@@ -834,8 +834,45 @@ var AtlasExplorer = (function () {
     return { observed: observed, groups: inferred };
   }
 
+  // ---------------------------------------------------------------------------------------------------------
+  // Control panel (?view=panel), embedded on the Atlas /signals page
+
+  /** "https://host" of an http(s) URL, or null. The panel posts only to this origin. */
+  function originOf(url) {
+    var m = /^(https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?)(?:[/?#]|$)/.exec(String(url || ""));
+    return m ? m[1].toLowerCase() : null;
+  }
+
+  /**
+   * The panel's starting state from the iframe URL the Atlas builds (?view=panel&custom=1&rv=v1&score=…&w=id:40,…).
+   * Everything is checked against the published rules; anything unexpected falls back to the published weights.
+   */
+  function panelInit(rules, params) {
+    var p = params || {};
+    var keys = Object.keys(rules.groups);
+    var score = keys.indexOf(String(p.score)) !== -1 ? String(p.score) : keys.indexOf("growth") !== -1 ? "growth" : keys[0];
+    var weights = publishedWeights(rules, score);
+    var custom = false;
+    if (String(p.score) === score && /^[A-Za-z0-9_]{1,40}:\d{1,3}(,[A-Za-z0-9_]{1,40}:\d{1,3}){0,19}$/.test(String(p.w || ""))) {
+      var next = {}, ok = true;
+      Object.keys(weights).forEach(function (id) { next[id] = weights[id]; });
+      String(p.w).split(",").forEach(function (part) {
+        var kv = part.split(":"), v = Number(kv[1]);
+        if (!Object.prototype.hasOwnProperty.call(weights, kv[0]) || v > 100) ok = false;
+        else next[kv[0]] = v;
+      });
+      var total = Object.keys(next).reduce(function (s, k) { return s + next[k]; }, 0);
+      if (ok && total > 0) { weights = next; custom = true; }
+    }
+    return {
+      score: score, weights: weights, custom: custom,
+      available: String(p.custom) === "1",
+      atlasRulesVersion: /^[A-Za-z0-9_.-]{1,40}$/.test(String(p.rv || "")) ? String(p.rv) : null,
+    };
+  }
+
   return {
-    FORMAT_VERSION: FORMAT_VERSION, NO_FUNDING: NO_FUNDING,
+    FORMAT_VERSION: FORMAT_VERSION, NO_FUNDING: NO_FUNDING, originOf: originOf, panelInit: panelInit,
     parseRelease: parseRelease, buildPayload: buildPayload, jsonForHtml: jsonForHtml, chunk: chunk,
     publishedWeights: publishedWeights, rulesWithWeights: rulesWithWeights, facets: facets, rank: rank, explain: explain,
     stageOf: stageOf, sectorOf: sectorOf,

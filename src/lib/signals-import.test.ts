@@ -29,6 +29,9 @@ test("the Turso migration file matches the local DDL", async () => {
   const file = fs.readFileSync("data/migrations/2026-12-14-growth-signals/migrate.sql", "utf8");
   const strip = (s: string) => s.split("\n").filter((l) => !l.startsWith("--")).join("\n").replace(/\s+/g, " ").trim();
   assert.equal(strip(file), strip(SIGNALS_DDL));
+  const { SIGNAL_INPUTS_DDL } = await import("@/db/signals-ddl");
+  const inputsFile = fs.readFileSync("data/migrations/2026-12-14-signal-inputs/migrate.sql", "utf8");
+  assert.equal(strip(inputsFile), strip(SIGNAL_INPUTS_DDL));
 });
 
 /** What publishRelease in Apps Script writes: manifest and rows as plain text cells. */
@@ -127,6 +130,28 @@ test("import: a valid release is checked and written atomically; tampering is re
   const row = one("SELECT rules_version, population_size, batch_date FROM company_scores WHERE company_id = 1 AND score_type = 'growth'");
   assert.deepEqual({ ...row }, { rules_version: "v1", population_size: 2, batch_date: src.generated_at });
   assert.equal(one("SELECT sync_type FROM sync_logs ORDER BY id DESC LIMIT 1").sync_type, "signals_import");
+
+  // Inputs are stored with the batch, and rescoring them in the browser (published weights) gives the stored scores.
+  assert.equal(one("SELECT COUNT(*) n FROM signal_inputs WHERE batch_id = 'B-1-v1'").n, 2);
+  const Q = await import("./signals-queries");
+  const page = await Q.getSignalsPage();
+  assert.equal(page.customAvailable, true);
+  const stored = await Q.getSignalsInputs("B-1-v1");
+  assert.ok(stored && Object.keys(stored.inputs).length === 2);
+  assert.equal(await Q.getSignalsInputs("B-0-v1"), null, "only the live batch");
+  const C = await import("./signals-custom");
+  for (const key of C.SCORE_KEYS) {
+    const custom = C.rescore(stored!.inputs, page.rules, { batchDate: page.batch!.batchDate, jobsAsOf: page.batch!.jobsAsOf }, key, C.publishedWeights(page.rules, key));
+    for (const r of sqlite.prepare("SELECT company_id, score, tier, coverage, coverage_label, confidence FROM company_scores WHERE batch_id = 'B-1-v1' AND score_type = ?").all(key) as any[]) {
+      const got = custom.get(r.company_id)!;
+      assert.deepEqual([got.score, got.tier, got.coverage, got.coverageLabel, got.confidence], [r.score, r.tier, r.coverage, r.coverage_label, r.confidence], `${key} ${r.company_id}`);
+    }
+  }
+  // A batch imported before signal_inputs existed (no rows): still shown, custom weights off.
+  sqlite.exec("DELETE FROM signal_inputs WHERE batch_id = 'B-1-v1'");
+  assert.equal((await Q.getSignalsPage()).customAvailable, false);
+  assert.ok((await Q.getSignalsPage()).batch);
+  assert.equal(await Q.getSignalsInputs("B-1-v1"), null);
 
   // Importing the same batch again, or an older one, is refused.
   const after = await I.importContext(NOW);

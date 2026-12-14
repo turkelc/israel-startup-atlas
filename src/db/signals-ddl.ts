@@ -70,3 +70,18 @@ CREATE TABLE IF NOT EXISTS account_briefs (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS account_briefs_key_idx ON account_briefs(batch_id, company_id);
 `;
+
+/**
+ * Scoring inputs of each company per batch, exactly as the release carried them (the importer has already checked
+ * that they reproduce every official score). /signals rescores from them in the browser with custom weights.
+ * Additive and separate from SIGNALS_DDL: data/migrations/2026-12-14-signal-inputs/migrate.sql for Turso.
+ * Batches imported before this table existed have no rows here; custom weights stay off for them.
+ */
+export const SIGNAL_INPUTS_DDL = `
+CREATE TABLE IF NOT EXISTS signal_inputs (
+  batch_id TEXT NOT NULL REFERENCES signal_batches(batch_id) ON DELETE CASCADE,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  inputs TEXT NOT NULL,
+  PRIMARY KEY (batch_id, company_id)
+);
+`;

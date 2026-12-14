@@ -1,42 +1,55 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getSignalsPage } from "@/lib/signals-queries";
-import { SignalsExplorer } from "@/components/SignalsExplorer";
+import { SignalsWorkspace } from "@/components/SignalsWorkspace";
 import { CompanyLogo } from "@/components/CompanyLogo";
 import { formatDate } from "@/lib/format";
 import { scoringEmbedUrl } from "@/lib/signals-embed";
+import { queryParams } from "@/lib/signals-custom";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Growth Signals for GTM Intelligence" };
 
-export default async function SignalsPage() {
-  const data = await getSignalsPage();
-  const embedUrl = scoringEmbedUrl();
+export default async function SignalsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const [data, sp] = await Promise.all([getSignalsPage(), searchParams]);
+  const panelUrl = scoringEmbedUrl();
+  // Shared custom view (?score=…&w=…): format-checked here, checked against the rules in the browser.
+  const initialQuery = queryParams(sp.score, sp.w);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <div>
         <h1 className="text-xl font-bold text-slate-900">Growth Signals for GTM Intelligence</h1>
         <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">
-          Which Israeli startups show signs of growth, from sourced funding rounds and open jobs. Observed facts link to
-          their source; relevance for a product category is inferred from those facts and never means a company plans to
-          buy anything. <Link href="/about#growth-signals" className="text-blue-600 hover:underline">How the scores work</Link>
+          Growth signs of Israeli startups from sourced funding rounds and open jobs. Relevance for a product category is
+          inferred, never purchase intent. <Link href="/about#growth-signals" className="text-blue-600 hover:underline">How the scores work</Link>
         </p>
-      </div>
-
-      {!data.batch ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
-          No published batch yet. Scores appear here once the first reviewed batch is released.
-        </div>
-      ) : (
-        <>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
+        {data.batch && (
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500 mt-1.5">
             <span>Batch <span className="font-mono">{data.batch.id}</span></span>
             <span>Scoring rules {data.batch.rulesVersion}</span>
             <span>Data as of {formatDate((data.batch.jobsAsOf ?? data.batch.batchDate).slice(0, 10))}</span>
             <span>{data.companies.length} of {data.batch.populationSize} companies scored</span>
             {data.hiddenCount > 0 && <span>{data.hiddenCount} hidden: no funding or job data</span>}
           </div>
+        )}
+      </div>
+
+      {!data.batch || !data.rules ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
+          No published batch yet. Scores appear here once the first reviewed batch is released.
+        </div>
+      ) : (
+        <>
+          <SignalsWorkspace
+            companies={data.companies}
+            labels={data.labels}
+            rules={data.rules}
+            batch={{ id: data.batch.id, batchDate: data.batch.batchDate, jobsAsOf: data.batch.jobsAsOf }}
+            customAvailable={data.customAvailable}
+            panelUrl={panelUrl}
+            initialQuery={initialQuery}
+          />
 
           {data.recentlyFunded.length > 0 && (
             <section className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
@@ -55,28 +68,6 @@ export default async function SignalsPage() {
                   </div>
                 ))}
               </div>
-            </section>
-          )}
-
-          <SignalsExplorer companies={data.companies} labels={data.labels} rulesVersion={data.batch.rulesVersion} />
-
-          {embedUrl && (
-            <section id="customize" className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-              <div className="p-4 pb-0">
-                <h2 className="text-sm font-semibold text-slate-900">Customize the scoring</h2>
-                <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">
-                  Set your own weights and see the ranking change. It runs on Google Apps Script and reads the same
-                  published release. <a href={embedUrl} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">Open full page</a>
-                </p>
-              </div>
-              <iframe
-                src={embedUrl}
-                title="Customize the scoring"
-                loading="lazy"
-                referrerPolicy="no-referrer"
-                className="w-full border-0 block"
-                style={{ height: 900 }}
-              />
             </section>
           )}
         </>
