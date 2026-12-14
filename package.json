@@ -14,7 +14,8 @@
     "verify": "tsx scripts/verify-rounds.ts",
     "cleanup": "tsx scripts/cleanup.ts",
     "nightly": "tsx scripts/nightly.ts",
-    "test": "tsx --test src/lib/*.test.ts sheets/test/*.test.cjs"
+    "test": "tsx --test src/lib/*.test.ts sheets/test/*.test.cjs",
+    "webapp:build": "node sheets/webapp/build.cjs"
   },
   "dependencies": {
     "better-sqlite3": "^11.8.1",

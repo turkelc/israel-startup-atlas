@@ -17,3 +17,4 @@ dump.sql
 data/backups/
 data/cache/
 sheets/.clasp.json
+sheets/webapp/.clasp.json

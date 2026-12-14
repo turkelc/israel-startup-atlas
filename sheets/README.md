@@ -11,6 +11,7 @@ sheets/
   src/app/*.js          Apps Script only: menu, setup, rules, processing, briefs, release
   test/*.test.cjs       node:test, run by `npm test`
   .clasp.json.example   copy to .clasp.json (gitignored) with the script id
+  webapp/               public "Customize the scoring" web app, a separate project: webapp/README.md
 ```
 
 ## Deploy

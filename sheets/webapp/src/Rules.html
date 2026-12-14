@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <base target="_blank" />
+    <?!= include_("Styles") ?>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <h1>Published scoring rules</h1>
+        <p>A view-only copy of the rules used by the latest published release, read from the release itself, so it always matches the scores.</p>
+        <div class="meta" id="meta"></div>
+      </header>
+      <div class="note"><strong>Heuristic scores, not purchase intent.</strong> The rules combine observed facts with inferred relevance. They are reviewed and versioned; any change gets a new rules version.</div>
+      <div id="rules" class="panel"></div>
+      <footer>
+        <span>Built with Google Apps Script</span>
+        <a id="back-link" href="#">Customize the scoring</a>
+        <a id="source-link" href="#">Source code (/sheets)</a>
+      </footer>
+    </div>
+    <script>
+      var DATA = <?!= payloadJson ?>;
+      var CONFIG = <?!= configJson ?>;
+      (function () {
+        var esc = function (s) {
+          return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; });
+        };
+        document.getElementById("back-link").href = CONFIG.selfUrl;
+        document.getElementById("source-link").href = CONFIG.sourceUrl;
+        var el = document.getElementById("rules");
+        if (!DATA.ok) { el.innerHTML = '<div class="empty">' + esc(DATA.error) + "</div>"; return; }
+        var R = DATA.release, rules = DATA.rules, labels = rules.labels || {};
+        document.getElementById("meta").innerHTML = "<span>Rules version " + esc(rules.version) + "</span><span>Release <span class=\"mono\">" + esc(R.batch_id) + "</span></span><span>Approved " + esc(String(R.approved_at).slice(0, 10)) + "</span>";
+        var html = "";
+        Object.keys(rules.groups).forEach(function (k) {
+          html += "<h2>" + esc(labels[k] || k) + "</h2><table class=\"weights\"><thead><tr><th>Group</th><th>Weight</th><th>Signal</th></tr></thead><tbody>" +
+            rules.groups[k].map(function (g) { return "<tr><td>" + esc(g.label || g.id) + "</td><td>" + esc(g.weight) + '</td><td class="code">' + esc(g.signal) + "</td></tr>"; }).join("") + "</tbody></table>";
+        });
+        html += "<h2>Parameters</h2><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody>" +
+          Object.keys(rules.params).sort().map(function (p) { return '<tr><td class="code">' + esc(p) + "</td><td>" + esc(rules.params[p]) + "</td></tr>"; }).join("") + "</tbody></table>";
+        html += "<h2>Job functions</h2><p>" + esc((rules.functions || []).join(" · ")) + "</p>";
+        html += "<h2>Job title classification</h2><table><thead><tr><th>Id</th><th>Priority</th><th>Type</th><th>Target</th><th>Pattern</th></tr></thead><tbody>" +
+          (rules.classification || []).filter(function (r) { return r.active !== false; }).map(function (r) {
+            return '<tr><td class="code">' + esc(r.id) + "</td><td>" + esc(r.priority) + "</td><td>" + esc(r.type) + (r.applies_to ? " (" + esc(r.applies_to) + ")" : "") + "</td><td>" + esc(r.target || "") + '</td><td class="code">' + esc(r.pattern) + "</td></tr>";
+          }).join("") + "</tbody></table>";
+        el.innerHTML = html;
+      })();
+    </script>
+  </body>
+</html>

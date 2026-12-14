@@ -1,0 +1,175 @@
+<script>
+  (function () {
+    var X = AtlasExplorer;
+    var PAGE = 40;
+    var TYPES = ["growth", "gtm_digital_advertising", "gtm_cloud_infrastructure", "gtm_recruitment"];
+    var SHORT = { growth: "Growth", gtm_digital_advertising: "Digital Advertising", gtm_cloud_infrastructure: "Cloud Infrastructure", gtm_recruitment: "Recruitment" };
+    var $ = function (id) { return document.getElementById(id); };
+    var esc = function (s) {
+      return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; });
+    };
+    var safeUrl = function (u) { return /^https?:\/\//i.test(String(u || "")) ? String(u) : null; };
+    var link = function (text, url) { var u = safeUrl(url); return u ? '<a href="' + esc(u) + '" rel="noopener noreferrer">' + esc(text) + "</a>" : esc(text); };
+
+    $("rules-link").href = CONFIG.selfUrl + "?page=rules";
+    $("source-link").href = CONFIG.sourceUrl;
+    $("atlas-link").href = CONFIG.atlasBase + "/signals";
+
+    if (!DATA.ok) {
+      $("app").innerHTML = '<div class="panel empty" style="grid-column: 1 / -1">' + esc(DATA.error) + "</div>";
+      return;
+    }
+
+    var R = DATA.release;
+    $("meta").innerHTML =
+      "<span>Release <span class=\"mono\">" + esc(R.batch_id) + "</span></span>" +
+      "<span>Scoring rules " + esc(R.rules_version) + "</span>" +
+      "<span>Data as of " + esc(String(R.jobs_as_of).slice(0, 10)) + "</span>" +
+      "<span>" + esc(DATA.companies.length) + " companies</span>";
+
+    var types = TYPES.filter(function (k) { return DATA.rules.groups[k]; });
+    var state = { type: types[0], weights: {}, sector: "", stage: "", shown: PAGE, open: {} };
+    types.forEach(function (k) { state.weights[k] = X.publishedWeights(DATA.rules, k); });
+
+    // ---- controls
+    $("types").innerHTML = types.map(function (k) {
+      return '<button type="button" data-type="' + esc(k) + '" aria-pressed="' + (k === state.type) + '">' + esc(SHORT[k] || (DATA.rules.labels || {})[k] || k) + "</button>";
+    }).join("");
+    $("types").addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-type]");
+      if (!b) return;
+      state.type = b.getAttribute("data-type");
+      state.shown = PAGE;
+      state.open = {};
+      Array.prototype.forEach.call($("types").children, function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+      renderWeights();
+      schedule();
+    });
+
+    var F = X.facets(DATA);
+    var options = function (list, all) {
+      return '<option value="">' + esc(all) + "</option>" + list.map(function (o) { return '<option value="' + esc(o.value) + '">' + esc(o.value) + " (" + o.count + ")</option>"; }).join("");
+    };
+    $("sector").innerHTML = options(F.sectors, "All sectors");
+    $("stage").innerHTML = options(F.stages, "All stages");
+    $("sector").addEventListener("change", function () { state.sector = this.value; state.shown = PAGE; schedule(); });
+    $("stage").addEventListener("change", function () { state.stage = this.value; state.shown = PAGE; schedule(); });
+
+    function published() { return X.publishedWeights(DATA.rules, state.type); }
+    function isChanged() {
+      var p = published(), w = state.weights[state.type];
+      return Object.keys(p).some(function (id) { return Number(w[id]) !== p[id]; });
+    }
+
+    function renderWeights() {
+      var p = published(), w = state.weights[state.type];
+      $("weights").innerHTML = DATA.rules.groups[state.type].map(function (g) {
+        return '<div class="weight"><div class="weight-head"><span>' + esc(g.label || g.id) + '</span><span class="val' + (Number(w[g.id]) !== p[g.id] ? " changed" : "") + '" id="v-' + esc(g.id) + '">' + esc(w[g.id]) + "</span></div>" +
+          '<input type="range" min="0" max="100" step="1" value="' + esc(w[g.id]) + '" data-group="' + esc(g.id) + '" aria-label="Weight: ' + esc(g.label || g.id) + '" /></div>';
+      }).join("");
+      updateTotal();
+    }
+    $("weights").addEventListener("input", function (e) {
+      var id = e.target.getAttribute("data-group");
+      if (!id) return;
+      state.weights[state.type][id] = Number(e.target.value);
+      var v = $("v-" + id);
+      v.textContent = e.target.value;
+      v.className = "val" + (Number(e.target.value) !== published()[id] ? " changed" : "");
+      state.shown = PAGE;
+      updateTotal();
+      schedule();
+    });
+    $("reset").addEventListener("click", function () {
+      state.weights[state.type] = published();
+      renderWeights();
+      schedule();
+    });
+    function updateTotal() {
+      var w = state.weights[state.type];
+      var t = Object.keys(w).reduce(function (s, k) { return s + Number(w[k]); }, 0);
+      $("total").textContent = t;
+      $("total-note").textContent = t === 100 ? "" : t === 0 ? "(no weight: nothing can be scored)" : "(scaled to 100)";
+      $("reset").disabled = !isChanged();
+    }
+
+    // ---- results
+    var pending = false;
+    function schedule() {
+      if (pending) return;
+      pending = true;
+      (window.requestAnimationFrame || setTimeout)(function () { pending = false; render(); });
+    }
+
+    function covClass(label) {
+      if (label === "Full data") return "cov-full";
+      if (label === "Funding data only") return "cov-funding";
+      return "cov-partial";
+    }
+
+    // "Partial data (missing: A, B)" -> "Partial data"; the missing groups are in the tooltip and the why panel.
+    function shortCov(label) { return String(label || "").replace(/\s*\(missing:.*\)$/, ""); }
+
+    function render() {
+      var out = X.rank(DATA, state.type, state.weights[state.type], { sector: state.sector, stage: state.stage });
+      var changed = isChanged();
+      var hasTiers = state.type !== "growth";
+      $("summary").textContent = out.ranked.length + " companies ranked" + (out.unscored ? ", " + out.unscored + " not scored (not enough data for this score)" : "");
+      $("changed").textContent = changed ? "Your weights (published scores shown for comparison)" : "Published weights: these are the official scores";
+      if (!out.ranked.length) {
+        $("list").innerHTML = '<div class="panel empty">No company has enough data for this score with these weights and filters.</div>';
+        $("more").hidden = true;
+        return;
+      }
+      $("list").innerHTML = out.ranked.slice(0, state.shown).map(function (r, i) {
+        var c = r.company, s = r.result, off = c.official[state.type] || {};
+        var tier = !hasTiers ? "" : s.tier ? '<span class="badge tier tier-' + s.tier + '">Tier ' + s.tier + "</span>" : '<span class="badge" title="' + esc(s.tier_reason || "") + '">No tier' + (s.tier_reason ? ": " + esc(s.tier_reason) : "") + "</span>";
+        var delta = "";
+        if (changed && off.score !== null && off.score !== undefined) {
+          var d = Math.round((s.score - off.score) * 10) / 10;
+          delta = '<div class="delta">published ' + esc(off.score) + (hasTiers ? (off.tier ? ", tier " + off.tier : ", no tier") : "") + (d ? " (" + (d > 0 ? "+" : "") + d + ")" : "") + "</div>";
+        } else if (changed) {
+          delta = '<div class="delta">not scored with the published weights</div>';
+        }
+        var open = !!state.open[c.id];
+        return '<div class="row"><div class="row-main">' +
+          '<div class="rank">' + (i + 1) + "</div>" +
+          "<div><div>" + link(c.name, CONFIG.atlasBase + "/companies/" + c.slug).replace("<a ", '<a class="name" ') + "</div>" +
+          '<div class="sub">' + esc(X.sectorOf(c)) + " · " + esc(X.stageOf(c)) + (c.inputs.status && c.inputs.status !== "Active" ? " · " + esc(c.inputs.status) : "") + "</div>" +
+          '<div class="badges">' + tier + '<span class="badge ' + covClass(s.coverage_label) + '" title="' + esc(s.coverage_label) + '">' + esc(shortCov(s.coverage_label)) + '</span><span class="badge">Confidence: ' + esc(s.confidence) + "</span></div></div>" +
+          '<div class="scorebox"><div class="score">' + esc(s.score.toFixed(1)) + '</div><div class="bar"><i style="width:' + Math.max(0, Math.min(100, s.score)) + '%"></i></div>' + delta + "</div>" +
+          "</div>" +
+          '<button class="why-btn" type="button" data-why="' + c.id + '" aria-expanded="' + open + '">' + (open ? "Hide why" : "Why this score?") + "</button>" +
+          (open ? why(c, s) : "") +
+          "</div>";
+      }).join("");
+      $("more").hidden = out.ranked.length <= state.shown;
+      $("more").textContent = "Show more (" + (out.ranked.length - state.shown) + " left)";
+    }
+
+    function why(c, s) {
+      var ex = X.explain(c, s, CONFIG.atlasBase);
+      var obs = ex.observed.map(function (f) { return "<li>" + esc(f.text) + (safeUrl(f.url) ? " · " + link(f.kind === "funding" ? "source" : f.kind === "exec_role" ? "job posting" : "Atlas profile", f.url) : "") + "</li>"; }).join("");
+      var grp = ex.groups.map(function (g) {
+        return '<div class="grp"><span>' + esc(g.group) + (g.inferred ? '<span class="tag-inf" title="Inferred, not observed">inferred</span>' : "") + (g.available ? "" : '<span class="tag-na">no data</span>') + "</span>" +
+          '<span class="pts">' + (g.available ? esc(g.points) + " pts" : "–") + "</span>" +
+          '<span class="ev">weight ' + esc(g.weight) + (g.available ? ", signal " + esc(Math.round(g.value * 100)) + "%" : "") + " · " + esc(g.text) + "</span></div>";
+      }).join("");
+      return '<div class="why"><div><h4>Observed facts</h4><ul>' + obs + "</ul></div>" +
+        "<div><h4>Inferred relevance: how the score adds up</h4>" + grp +
+        '<div class="hint">Points are each group\'s share of the score. Groups marked "inferred" rest on an inference (such as a tagline match), not an observed fact.</div></div></div>';
+    }
+
+    $("list").addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-why]");
+      if (!b) return;
+      var id = Number(b.getAttribute("data-why"));
+      state.open[id] = !state.open[id];
+      render();
+    });
+    $("more").addEventListener("click", function () { state.shown += PAGE; render(); });
+
+    renderWeights();
+    render();
+  })();
+</script>
