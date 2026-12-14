@@ -7,17 +7,17 @@
 -- Apply (after a backup):
 --   turso db shell israel-startup-atlas < data/migrations/2026-12-14-hide-non-startups/fix.sql
 
--- PREVIEW 1: companies this file hides (expect 19 rows, all with hidden_reason empty)
-SELECT id, name, origin, status, hidden_reason FROM companies WHERE id IN (966,967,968,970,972,984,985,969,956,957,958,959,960,975,976,978,979,980,983) ORDER BY id;
+-- PREVIEW 1: companies this file hides (expect 27 rows, all with hidden_reason empty)
+SELECT id, name, origin, status, hidden_reason FROM companies WHERE id IN (966,967,968,970,972,984,985,969,956,957,958,959,960,975,976,978,979,980,983,931,932,933,937,938,939,940,952) ORDER BY id;
 
--- PREVIEW 2: companies that get a sourced exit (expect 19 rows, all status Active)
-SELECT id, name, status, is_unicorn, hidden_reason FROM companies WHERE id IN (605,17,24,25,606,673,681,768,868,886,906,962,963,1,539,721,508,676,954) ORDER BY id;
+-- PREVIEW 2: companies that get a sourced exit (expect 22 rows, all status Active)
+SELECT id, name, status, is_unicorn, hidden_reason FROM companies WHERE id IN (605,17,24,25,606,673,681,768,868,886,906,962,963,778,699,903,1,539,721,508,676,954) ORDER BY id;
 
 -- PREVIEW 3: exit rows these companies already have (expect 0 rows; an existing row means that INSERT is skipped)
-SELECT id, target_company_id, target_name, exit_type, acquirer_name, announced_date FROM acquisitions WHERE target_company_id IN (605,17,24,25,606,673,681,768,868,886,906,962,963,1,539,721,508,676,954);
+SELECT id, target_company_id, target_name, exit_type, acquirer_name, announced_date FROM acquisitions WHERE target_company_id IN (605,17,24,25,606,673,681,768,868,886,906,962,963,778,699,903,1,539,721,508,676,954);
 
 -- PREVIEW 4: acquisition records of hidden companies that stay (Arkia, Netafim, placeholders): nothing here changes
-SELECT id, target_company_id, target_name, acquirer_name, announced_date FROM acquisitions WHERE target_company_id IN (966,967,968,970,972,984,985,969,956,957,958,959,960,975,976,978,979,980,983) ORDER BY target_company_id;
+SELECT id, target_company_id, target_name, acquirer_name, announced_date FROM acquisitions WHERE target_company_id IN (966,967,968,970,972,984,985,969,956,957,958,959,960,975,976,978,979,980,983,931,932,933,937,938,939,940,952) ORDER BY target_company_id;
 
 BEGIN;
 
@@ -56,10 +56,26 @@ UPDATE companies SET hidden_reason = 'not a company: unnamed in the source', upd
 UPDATE companies SET hidden_reason = 'not a startup', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 978 AND name = 'Netafim' AND hidden_reason IS NULL;
 -- Arkia: acquisition record kept
 UPDATE companies SET hidden_reason = 'not a startup', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 979 AND name = 'Arkia' AND hidden_reason IS NULL;
--- Oolka: PROPOSED: Bengaluru, India - https://yourstory.com/2026/12/oolka-raises-45-million-series-b-led-by-bessemer-venture-partners
+-- Oolka: Bengaluru, India - https://yourstory.com/2026/12/oolka-raises-45-million-series-b-led-by-bessemer-venture-partners
 UPDATE companies SET hidden_reason = 'not an Israeli company', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 980 AND name = 'Oolka' AND hidden_reason IS NULL;
--- Terra Industries: PROPOSED: Nigeria - https://itweb.africa/article/nigerian-terra-industries-secures-118m-for-expansion/RgeVDvPRg1DMKJN3
+-- Terra Industries: Nigeria - https://itweb.africa/article/nigerian-terra-industries-secures-118m-for-expansion/RgeVDvPRg1DMKJN3
 UPDATE companies SET hidden_reason = 'not an Israeli company', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 983 AND name = 'Terra Industries' AND hidden_reason IS NULL;
+-- RedStone Finance: portfolio; Switzerland (Baar)
+UPDATE companies SET hidden_reason = 'not an Israeli company', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 931 AND name = 'RedStone Finance' AND hidden_reason IS NULL;
+-- Limitless Exchange: portfolio; Ukrainian-founded, New York
+UPDATE companies SET hidden_reason = 'not an Israeli company', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 932 AND name = 'Limitless Exchange' AND hidden_reason IS NULL;
+-- Forta: portfolio; Forta Foundation, Cayman Islands; built by OpenZeppelin
+UPDATE companies SET hidden_reason = 'not an Israeli company', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 933 AND name = 'Forta' AND hidden_reason IS NULL;
+-- Hummingbot: portfolio; CoinAlpha, Mountain View, California
+UPDATE companies SET hidden_reason = 'not an Israeli company', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 937 AND name = 'Hummingbot' AND hidden_reason IS NULL;
+-- StakeWise: portfolio; Tallinn, Estonia
+UPDATE companies SET hidden_reason = 'not an Israeli company', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 938 AND name = 'StakeWise' AND hidden_reason IS NULL;
+-- Start9: portfolio; Denver, Colorado
+UPDATE companies SET hidden_reason = 'not an Israeli company', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 939 AND name = 'Start9' AND hidden_reason IS NULL;
+-- Index Coop: portfolio; DAO founded by Set Labs (San Francisco)
+UPDATE companies SET hidden_reason = 'not an Israeli company', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 940 AND name = 'Index Coop' AND hidden_reason IS NULL;
+-- Edikted UK: UK storefront (edikted.co.uk) of Edikted (id 773, Israeli-founded)
+UPDATE companies SET hidden_reason = 'duplicate of Edikted', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 952 AND name = 'Edikted UK' AND hidden_reason IS NULL;
 
 -- 2. Sourced exits. Inserted only if the company has no exit row of that type yet.
 INSERT INTO acquisitions (target_company_id, target_name, acquirer_company_id, acquirer_name, announced_date, closed_date, price_usd, deal_status, summary, source_url, exit_type)
@@ -115,6 +131,18 @@ INSERT INTO acquisitions (target_company_id, target_name, acquirer_company_id, a
   WHERE EXISTS (SELECT 1 FROM companies WHERE id = 963 AND name = 'Ceva')
     AND NOT EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 963 AND exit_type = 'IPO');
 INSERT INTO acquisitions (target_company_id, target_name, acquirer_company_id, acquirer_name, announced_date, closed_date, price_usd, deal_status, summary, source_url, exit_type)
+  SELECT 778, 'Playtika Ltd.', NULL, 'NASDAQ: PLTK', '2021-01-15', '2021-01-20', NULL, 'Closed', 'Playtika IPO: priced 14 Jan 2021, trading on Nasdaq (PLTK) from 15 Jan 2021, closed 20 Jan 2021.', 'https://investors.playtika.com/news-releases/news-release-details/playtika-announces-pricing-initial-public-offering/', 'IPO'
+  WHERE EXISTS (SELECT 1 FROM companies WHERE id = 778 AND name = 'Playtika Ltd.')
+    AND NOT EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 778 AND exit_type = 'IPO');
+INSERT INTO acquisitions (target_company_id, target_name, acquirer_company_id, acquirer_name, announced_date, closed_date, price_usd, deal_status, summary, source_url, exit_type)
+  SELECT 699, 'RadCom', NULL, 'NASDAQ: RDCM', '1997-09', NULL, NULL, 'Closed', 'RADCOM IPO on Nasdaq (RDCM) in September 1997 (https://en.wikipedia.org/wiki/Radcom_Ltd.).', 'https://www.nasdaq.com/market-activity/stocks/rdcm', 'IPO'
+  WHERE EXISTS (SELECT 1 FROM companies WHERE id = 699 AND name = 'RadCom')
+    AND NOT EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 699 AND exit_type = 'IPO');
+INSERT INTO acquisitions (target_company_id, target_name, acquirer_company_id, acquirer_name, announced_date, closed_date, price_usd, deal_status, summary, source_url, exit_type)
+  SELECT 903, 'NextFerm', NULL, 'TASE: NXFR', '2021-01', NULL, NULL, 'Closed', 'NextFerm Technologies completed its IPO on the Tel Aviv Stock Exchange in January 2021, raising NIS 30M. It later suspended operations (https://en.globes.co.il/en/article-food-tech-co-nextferm-suspends-operations-1001506800).', 'https://en.globes.co.il/en/article-1001358534', 'IPO'
+  WHERE EXISTS (SELECT 1 FROM companies WHERE id = 903 AND name = 'NextFerm')
+    AND NOT EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 903 AND exit_type = 'IPO');
+INSERT INTO acquisitions (target_company_id, target_name, acquirer_company_id, acquirer_name, announced_date, closed_date, price_usd, deal_status, summary, source_url, exit_type)
   SELECT 1, 'Wiz', NULL, 'Google', '2025-03', '2026-03-11', NULL, 'Closed', 'Google agreed to acquire Wiz for $32B in March 2025 and completed the acquisition on 11 Mar 2026 (https://cloud.google.com/blog/products/identity-security/google-completes-acquisition-of-wiz).', 'https://www.nasdaq.com/press-release/google-completes-acquisition-wiz-2026-03-11', 'Acquisition'
   WHERE EXISTS (SELECT 1 FROM companies WHERE id = 1 AND name = 'Wiz')
     AND NOT EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 1 AND exit_type = 'Acquisition');
@@ -154,6 +182,9 @@ UPDATE companies SET status = 'Public', is_unicorn = 0, updated_at = strftime('%
 UPDATE companies SET status = 'Public', is_unicorn = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 906 AND name = 'Outbrain' AND status = 'Active' AND EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 906 AND exit_type = 'IPO');
 UPDATE companies SET status = 'Public', is_unicorn = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 962 AND name = 'Rail Vision' AND status = 'Active' AND EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 962 AND exit_type = 'IPO');
 UPDATE companies SET status = 'Public', is_unicorn = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 963 AND name = 'Ceva' AND status = 'Active' AND EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 963 AND exit_type = 'IPO');
+UPDATE companies SET status = 'Public', is_unicorn = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 778 AND name = 'Playtika Ltd.' AND status = 'Active' AND EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 778 AND exit_type = 'IPO');
+UPDATE companies SET status = 'Public', is_unicorn = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 699 AND name = 'RadCom' AND status = 'Active' AND EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 699 AND exit_type = 'IPO');
+UPDATE companies SET status = 'Public', is_unicorn = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 903 AND name = 'NextFerm' AND status = 'Active' AND EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 903 AND exit_type = 'IPO');
 UPDATE companies SET status = 'Acquired', is_unicorn = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1 AND name = 'Wiz' AND status = 'Active' AND EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 1 AND exit_type = 'Acquisition');
 UPDATE companies SET status = 'Acquired', is_unicorn = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 539 AND name = 'Granulate' AND status = 'Active' AND EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 539 AND exit_type = 'Acquisition');
 UPDATE companies SET status = 'Acquired', is_unicorn = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 721 AND name = 'Walkme' AND status = 'Active' AND EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 721 AND exit_type = 'Acquisition');
@@ -163,10 +194,10 @@ UPDATE companies SET status = 'Acquired', is_unicorn = 0, updated_at = strftime(
 
 COMMIT;
 
--- CHECK 1: expect 19 rows, each with its new hidden_reason
-SELECT id, name, hidden_reason FROM companies WHERE id IN (966,967,968,970,972,984,985,969,956,957,958,959,960,975,976,978,979,980,983) ORDER BY id;
--- CHECK 2: expect 19 rows: 13 Public, 6 Acquired, is_unicorn 0
-SELECT id, name, status, is_unicorn FROM companies WHERE id IN (605,17,24,25,606,673,681,768,868,886,906,962,963,1,539,721,508,676,954) ORDER BY status, id;
+-- CHECK 1: expect 27 rows, each with its new hidden_reason
+SELECT id, name, hidden_reason FROM companies WHERE id IN (966,967,968,970,972,984,985,969,956,957,958,959,960,975,976,978,979,980,983,931,932,933,937,938,939,940,952) ORDER BY id;
+-- CHECK 2: expect 22 rows: 16 Public, 6 Acquired, is_unicorn 0
+SELECT id, name, status, is_unicorn FROM companies WHERE id IN (605,17,24,25,606,673,681,768,868,886,906,962,963,778,699,903,1,539,721,508,676,954) ORDER BY status, id;
 -- CHECK 3: expect 0 (no visible company with an exit row is still Active)
 SELECT COUNT(*) AS exit_but_active FROM companies c WHERE c.hidden_reason IS NULL AND c.status = 'Active'
   AND EXISTS (SELECT 1 FROM acquisitions a WHERE a.target_company_id = c.id);

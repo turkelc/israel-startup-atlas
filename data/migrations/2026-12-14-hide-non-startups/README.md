@@ -8,23 +8,66 @@ The code in the PR can be merged before or after this file runs; neither depends
 touch rows whose `hidden_reason` is empty, and exits are inserted only if the company has none of that type.
 
 ## What it changes
-1. **Hides 19 companies** (`hidden_reason`; nothing is deleted, acquisition records stay):
-   - `not an Israeli company`: 966 Nebius, 967 MongoDB, 968 Veracyte, 970 Figma, 972 Astera Labs, 984 Wolt,
-     985 WorldQuant (all from board discovery).
-   - `not an Israeli company`, **proposed**, check before running: 980 Oolka (Bengaluru, India) and 983 Terra
-     Industries (Nigeria), both created from news. To keep them visible, delete their two `UPDATE` lines.
-   - `pending review: origin unknown`: 969 Interview Engineering.
-   - `not a company: unnamed in the source`: 956, 957, 958, 959, 960, 975, 976.
-   - `not a startup`: 978 Netafim, 979 Arkia. Their acquisition records stay.
-2. **Inserts 19 sourced exits** (`acquisitions`, each with a `source_url` and a summary that cites it):
-   - IPOs: JFrog, monday.com, Similarweb, Pagaya, Taboola, Valens, Innoviz, eToro, Via, Arbe, Outbrain (now
-     Teads, TEAD), Rail Vision and Ceva. Rail Vision and Ceva use their Nasdaq listing pages as the source.
-   - Acquisitions: Wiz (Google, completed 11 Mar 2026), Granulate (Intel), WalkMe (SAP), Next Insurance (ERGO),
-     Flow Security (CrowdStrike), Innovid (Mediaocean).
-   - `price_usd` stays NULL, so valuation fields don't change. The amounts are in the summaries.
-3. **Sets status** for those 19 companies exactly as `recomputeCompany` derives it: IPO → `Public`, acquisition
-   → `Acquired`, `is_unicorn = 0`. They then stop getting Growth Signals tiers, which are given only to Active
-   companies. Unicorn counts on the site drop for the ones that were marked unicorns.
+### 1. Hides 27 companies (`hidden_reason`; nothing is deleted, acquisition records stay)
+- `not an Israeli company`, from **board discovery**: 966 Nebius, 967 MongoDB, 968 Veracyte, 970 Figma,
+  972 Astera Labs, 984 Wolt, 985 WorldQuant.
+- `not an Israeli company`, from **news**:
+  - 980 Oolka: Bengaluru, India ([YourStory](https://yourstory.com/2026/12/oolka-raises-45-million-series-b-led-by-bessemer-venture-partners)).
+  - 983 Terra Industries: Nigeria ([ITWeb Africa](https://itweb.africa/article/nigerian-terra-industries-secures-118m-for-expansion/RgeVDvPRg1DMKJN3)).
+- `not an Israeli company`, from the **Collider Ventures portfolio** (an Israeli crypto fund that invests
+  globally; the crawler gave every portfolio company HQ "Israel"):
+
+  | id | Company | Where it is from | Source |
+  |---|---|---|---|
+  | 931 | RedStone Finance | Baar, Switzerland; founders Jakub Wojciechowski, Marcin Kazmierczak | [Dealroom](https://dealroom.co/companies/redstone/), [The Org](https://theorg.com/org/redstone-oracles) |
+  | 932 | Limitless Exchange | Ukrainian-founded, New York | [Vestbee](https://vestbee.com/insights/articles/limitless-labs-raises-10-m), [Decrypt](https://decrypt.co/344982) |
+  | 933 | Forta | Forta Foundation, Grand Cayman; built by OpenZeppelin and Nethermind | [CB Insights](https://www.cbinsights.com/company/forta), [Forta blog](https://forta.org/blog/introducing-forta-firewall) |
+  | 937 | Hummingbot | CoinAlpha, Mountain View, California | [Built In](https://builtin.com/company/hummingbotio), [Hummingbot history](https://hummingbot.org/about/history/) |
+  | 938 | StakeWise | Tallinn, Estonia | [CB Insights](https://www.cbinsights.com/company/stakewise), [boldstart](https://boldstart.vc/companies/stakewise/) |
+  | 939 | Start9 | Denver, Colorado | [Start9 FAQ](https://start9.com/faq), [CB Insights](https://www.cbinsights.com/company/start9-labs/) |
+  | 940 | Index Coop | DAO founded by Set Labs (San Francisco); HQ listed as Georgetown, Texas | [CB Insights](https://www.cbinsights.com/company/index-coop), [Dealroom](https://dealroom.co/companies/set-labs/) |
+
+- `duplicate of Edikted`: 952 Edikted UK, the UK storefront (edikted.co.uk) of Edikted (id 773, visible).
+  Edikted is Israeli-founded: started in Tel Aviv in 2020, HQ now in Los Angeles, office in Ramat Gan
+  ([Wikipedia](https://en.wikipedia.org/wiki/Edikted), [Kveller](https://www.kveller.com/is-edikted-gen-zs-favorite-fashion-brand-israeli/)).
+  "Not an Israeli company" would be wrong, so it is hidden as a duplicate instead.
+- `pending review: origin unknown`: 969 Interview Engineering.
+- `not a company: unnamed in the source`: 956, 957, 958, 959, 960, 975, 976.
+- `not a startup`: 978 Netafim, 979 Arkia. Their acquisition records stay in the table; the site no longer
+  lists them because their company is hidden (code change in this PR).
+
+### 2. Inserts 22 sourced exits (`acquisitions`, each with `source_url` and a summary that cites it)
+- **16 IPOs:** JFrog, monday.com, Similarweb, Pagaya, Taboola, Valens, Innoviz, eToro, Via, Arbe, Outbrain
+  (now Teads, TEAD), Rail Vision, Ceva, **Playtika (PLTK), RadCom (RDCM), NextFerm (TASE)**. Rail Vision,
+  Ceva and RadCom use their Nasdaq listing pages as the source.
+- **6 acquisitions:** Wiz (Google, completed 11 Mar 2026), Granulate (Intel), WalkMe (SAP), Next Insurance
+  (ERGO), Flow Security (CrowdStrike), Innovid (Mediaocean).
+- `price_usd` stays NULL, so valuation fields don't change. The amounts are in the summaries.
+
+### 3. Sets status for those 22 companies exactly as `recomputeCompany` derives it
+- IPO → `Public`, acquisition → `Acquired`, `is_unicorn = 0`.
+- They then stop getting Growth Signals tiers, which are given only to Active companies.
+
+## How the listed companies were found
+Every visible `Active` company (live export of 14 Dec, 06:03 UTC) was compared with:
+- **US exchanges:** the full Nasdaq stock screener lists for Nasdaq, NYSE and NYSE American (7,324 listings,
+  `api.nasdaq.com/api/screener/stocks`). This covers Israeli companies incorporated anywhere, not only those
+  with country "Israel" (Similarweb and Valens have no country there; JFrog, Pagaya and Via are listed as
+  "United States").
+  - Name match: the company's name equals the first words of the listed name.
+  - Each candidate was then checked against the website in Nasdaq's company profile
+    (`api.nasdaq.com/api/company/<T>/company-profile`). Only a domain match counts.
+- **TASE:** the TASE entity list (`api.tase.co.il/api/content/searchentities`, 691 listed companies), using the
+  same name match, checked by hand.
+
+Results:
+- **Confirmed new listings:** Playtika, RadCom, NextFerm.
+- **Name collisions rejected:** for example Lumen (lumen.me vs Lumen Technologies), Brinker (restaurants),
+  Spectral, Fabric, MIND, Orion, Encore.
+- **Limits:**
+  - A listing under a different name than ours is missed. Outbrain/Teads was caught only by the earlier list.
+  - Acquisitions are not covered by an exchange list. Spectral (SpectralOps, acquired by Check Point in 2022)
+    is one example; it is on the review list below.
 
 ## Apply
 ```sh
@@ -39,14 +82,14 @@ sed '/^BEGIN;/,$d' data/migrations/2026-12-14-hide-non-startups/fix.sql | turso 
 turso db shell israel-startup-atlas < data/migrations/2026-12-14-hide-non-startups/fix.sql
 ```
 **Expected preview:**
-- PREVIEW 1: 19 rows, `hidden_reason` empty.
-- PREVIEW 2: 19 rows, all `Active`.
+- PREVIEW 1: 27 rows, `hidden_reason` empty.
+- PREVIEW 2: 22 rows, all `Active`.
 - PREVIEW 3: 0 rows.
 - PREVIEW 4: the existing acquisition rows of Arkia, Netafim and the placeholders.
 
 **Expected checks at the end:**
-- CHECK 1: 19 hidden.
-- CHECK 2: 13 Public and 6 Acquired, `is_unicorn` 0.
+- CHECK 1: 27 hidden.
+- CHECK 2: 16 Public and 6 Acquired, `is_unicorn` 0.
 - CHECK 3: 0.
 - CHECK 4: 0.
 
@@ -56,9 +99,9 @@ than editing ids by hand.
 Afterwards, refresh the Growth Signals sheet and recalculate before any release.
 
 ## Rollback
-Note: a company whose exit INSERT was skipped (it already had one) keeps that older row.
+A company whose exit INSERT was skipped (it already had one) keeps that older row.
 ```sql
-UPDATE companies SET hidden_reason = NULL WHERE id IN (956,957,958,959,960,966,967,968,969,970,972,975,976,978,979,980,983,984,985);
+UPDATE companies SET hidden_reason = NULL WHERE id IN (931,932,933,937,938,939,940,952,956,957,958,959,960,966,967,968,969,970,972,975,976,978,979,980,983,984,985);
 -- exits added by this file, matched by company and exact source URL, then status back to Active:
 DELETE FROM acquisitions WHERE
   (target_company_id = 605 AND source_url = 'https://investors.jfrog.com/news/news-details/2020/JFrog-Announces-Pricing-of-Its-Initial-Public-Offering/default.aspx')
@@ -74,13 +117,16 @@ DELETE FROM acquisitions WHERE
   OR (target_company_id = 906 AND source_url = 'https://www.globenewswire.com/news-release/2021/07/23/2267809/0/en/outbrain-inc-announces-pricing-of-initial-public-offering.html')
   OR (target_company_id = 962 AND source_url = 'https://www.nasdaq.com/market-activity/stocks/rvsn')
   OR (target_company_id = 963 AND source_url = 'https://www.nasdaq.com/market-activity/stocks/ceva')
+  OR (target_company_id = 778 AND source_url = 'https://investors.playtika.com/news-releases/news-release-details/playtika-announces-pricing-initial-public-offering/')
+  OR (target_company_id = 699 AND source_url = 'https://www.nasdaq.com/market-activity/stocks/rdcm')
+  OR (target_company_id = 903 AND source_url = 'https://en.globes.co.il/en/article-1001358534')
   OR (target_company_id = 1 AND source_url = 'https://www.nasdaq.com/press-release/google-completes-acquisition-wiz-2026-03-11')
   OR (target_company_id = 539 AND source_url = 'https://www.intc.com/news-events/press-releases/detail/1535/intel-to-acquire-granulate')
   OR (target_company_id = 721 AND source_url = 'https://news.sap.com/2024/09/sap-completes-walkme-acquisition/')
   OR (target_company_id = 508 AND source_url = 'https://www.ergo.com/en/newsroom/media-information/2025/20250701-ergo-acquisition-next-insurance')
   OR (target_company_id = 676 AND source_url = 'https://www.sec.gov/Archives/edgar/data/1535527/000153552724000013/crwd-20240430.htm')
   OR (target_company_id = 954 AND source_url = 'https://www.businesswire.com/news/home/20250213904509/en/Mediaocean-Completes-Acquisition-of-Innovid-Creating-the-Premier-Global-Independent-Omnichannel-Ad-Tech-Platform');
-UPDATE companies SET status = 'Active' WHERE id IN (1,17,24,25,508,539,605,606,673,676,681,721,768,868,886,906,954,962,963);
+UPDATE companies SET status = 'Active' WHERE id IN (605,17,24,25,606,673,681,768,868,886,906,962,963,778,699,903,1,539,721,508,676,954);
 ```
 `is_unicorn` is restored by the next `recomputeCompany` of each company.
 
@@ -89,12 +135,28 @@ UPDATE companies SET status = 'Active' WHERE id IN (1,17,24,25,508,539,605,606,6
 - 977 **Astroscale Israel**: the Israeli unit of Astroscale (Japan), formerly Effective Space Solutions, sold to
   Kela for about $4.75M ([Dealroom](https://dealroom.co/news/178157-kela-buys-astroscale-s-israel-unit-for-4-75m-eyes-20-000-us-drones-a-mon/)).
   It is in Israel but is a corporate unit, not a startup. Left visible; suggested reason: `not a startup`.
-- **Granulate**: close date not confirmed (Intel announced on 31 Mar 2022; Globes says acquired in 2022).
-- **Taboola** and **Similarweb**: recorded by month (2021-06, 2021-05); the exact first trading day is not in
-  the sources used.
-- Portfolio-origin crypto companies (ids 931–947, e.g. RedStone, Hummingbot, StakeWise, Start9, Index Coop,
-  Sovryn) are visible with HQ "Israel". They are likely not Israeli. Not checked here.
-- 952 **Edikted UK** is visible. Likely not Israeli.
-- Exits of hidden companies still show on the Overview "recent acquisitions" list and on Funding & Exits.
-  These include "Stealth Startup", "3 Israeli startups", Arkia and Netafim. Hiding them there is a UI change
-  and is not part of this PR.
+- 877 **Flex** (flex.com): the record describes Flex Ltd. (Singapore-based manufacturer, Nasdaq: FLEX, the
+  same website per [Nasdaq](https://www.nasdaq.com/market-activity/stocks/flex)). It came from the Hanaco
+  Ventures portfolio, so the intended company is probably a different "Flex" and the website lookup picked the
+  wrong site. Not hidden and not marked Public until the right company is known.
+- 917 **Procore** (procore.com): Procore Technologies, a US company (NYSE: PCOR), from the GreenSoil
+  portfolio. Likely `not an Israeli company`; not hidden without your decision.
+- 771 **Meitav** (meitav.co.il): Meitav investment house, TASE-listed. Not a startup; suggested reason
+  `not a startup`.
+- 903 **NextFerm**: marked Public by this file; it has since suspended operations and was reclassified as a
+  shell company on TASE ([Globes](https://en.globes.co.il/en/article-food-tech-co-nextferm-suspends-operations-1001506800)).
+- 677 **Spectral** (spectralops.io): acquired by Check Point in 2022 (not verified with a source here).
+- Collider portfolio companies whose origin could not be confirmed. They stay visible:
+  - 942 Ichi: DMA Labs Inc.; founders Bryan Gross and Nick Poore; no location found.
+  - 943 Sovryn: founders Edan Yago and Elan Nahari; no location found.
+  - 944 Grix Finance: no founder or location found.
+  - 945 Ion Protocol: no founder or location found.
+- Collider portfolio companies confirmed Israeli, kept visible:
+  - 934 Ika: dWallet Labs, Tel Aviv ([CB Insights](https://www.cbinsights.com/company/dwallet-labs)).
+  - 936 Venn Network: Ironblocks, Tel Aviv ([CoinDesk](https://dev.coindesk.com/tech/2024/10/30/venn-network-rolls-out-new-economy-for-crypto-security)).
+  - 941 Xternity: Tel Aviv ([TechStartups](https://techstartups.com/2022/11/07/israeli-gaming-startup-xternity-launches-4-5-million-funding-boost-adoption-web3-games/)).
+  - 946 Hats Finance: Tel Aviv ([Startupim](https://startupim.com/company/hats-finance)).
+  - 947 nReach: Tel Aviv ([Startup Nation Central](https://finder.startupnationcentral.org/company_page/nreach-io)).
+- Root cause still open: the portfolio crawler creates every portfolio company with HQ "Israel", even for
+  funds that invest globally (Collider, Vintage, Hanaco, GreenSoil). The same pending-review approach as for
+  board discovery would fix it, but it changes the main source of new companies, so it needs your decision.
