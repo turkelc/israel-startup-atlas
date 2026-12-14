@@ -42,4 +42,16 @@ export function discoveryReviewReason(israeliJobs: number, totalJobs: number): s
   return `pending review: discovered from a job board (${israeliJobs} of ${totalJobs} jobs in Israel)`;
 }
 
+export const PORTFOLIO_NO_EVIDENCE = "pending review: portfolio company without Israel evidence";
+
+/**
+ * A new company found in a VC portfolio is visible only with Israel evidence: from its own website
+ * (enrich's siteIsraelEvidence) or from a fund that invests only in Israel (investors.israel_only).
+ * Otherwise it is created hidden for review instead of being dropped, so the portfolio link is kept.
+ */
+export function portfolioIsraelEvidence(siteEvidence: string | null | undefined, fund: { name: string; israelOnly: number | boolean }): string | null {
+  if (siteEvidence) return siteEvidence;
+  return fund.israelOnly ? `Israel-focused fund: ${fund.name} portfolio` : null;
+}
+
 export const isPendingReview = (hiddenReason: string | null | undefined) => /^pending review:/i.test(hiddenReason ?? "");

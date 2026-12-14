@@ -73,6 +73,12 @@ export async function runDataQualityChecks(): Promise<Check[]> {
   const placeholders = visible.filter((c) => isPlaceholderCompanyName(c.name));
   const withRounds = new Set(rounds.map((r) => r.companyId));
   const discoveryNoRounds = visible.filter((c) => c.origin === "ats_discovery" && !withRounds.has(c.id));
+  // Israel evidence that only says "in an Israel-only fund's portfolio", from a fund no longer marked Israel-only.
+  const israelOnlyFunds = new Set(allInvestors.filter((i) => i.israelOnly).map((i) => i.name));
+  const staleFundEvidence = visible.filter((c) => {
+    const m = /^Israel-focused fund: (.+) portfolio$/.exec(c.israelEvidence ?? "");
+    return m && !israelOnlyFunds.has(m[1]);
+  });
 
   // Exit status: status is derived from the exits table (recomputeCompany), and the Growth Signals scoring
   // gives tiers only to Active companies. A company with an exit row must not be Active, and the reverse.
@@ -104,6 +110,7 @@ export async function runDataQualityChecks(): Promise<Check[]> {
     { id: "stale_last_round", label: "Companies whose last round type is not normalized", kind: "hard", value: staleLastRound.length, examples: ex(staleLastRound.map((c) => `${c.name}: ${c.lastRoundType}`)) },
     { id: "visible_placeholder_names", label: "Visible companies with a placeholder name", kind: "hard", value: placeholders.length, examples: ex(placeholders.map((c) => `${c.id} ${c.name}`)) },
     { id: "visible_discovery_no_rounds", label: "Visible board-discovery companies without rounds", kind: "trend", value: discoveryNoRounds.length, examples: ex(discoveryNoRounds.map((c) => `${c.id} ${c.name}`)) },
+    { id: "fund_only_israel_evidence", label: "Visible companies whose only Israel evidence is a non-Israel-only fund", kind: "trend", value: staleFundEvidence.length, examples: ex(staleFundEvidence.map((c) => `${c.id} ${c.name}`)) },
     { id: "exit_but_active", label: "Companies with an IPO or acquisition but status Active", kind: "hard", value: exitButActive.length, examples: ex(exitButActive.map((c) => `${c.id} ${c.name}`)) },
     { id: "exited_without_exit_row", label: "Public/Acquired companies without a sourced exit row", kind: "hard", value: exitedNoSource.length, examples: ex(exitedNoSource.map((c) => `${c.id} ${c.name}: ${c.status}`)) },
     { id: "exits_no_source", label: "Exits (IPO/acquisition) without a source", kind: "hard", value: exitNoSource.length, examples: ex(exitNoSource.map((a) => `${a.id} ${a.targetName}`)) },

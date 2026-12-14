@@ -48,7 +48,8 @@ export const SEED_FUNDS: SeedFund[] = [
   { name: "E-merge", israelOnly: true },
   { name: "Meron Capital", israelOnly: true },
   { name: "ICV", israelOnly: true },
-  { name: "Hanaco Ventures", israelOnly: true },
+  // Not Israel-only: portfolio includes Flex (New York, https://hanacovc.com/companies/flex/).
+  { name: "Hanaco Ventures" },
   { name: "PICO Partners", israelOnly: true },
   { name: "Disruptive AI", israelOnly: true },
   { name: "Remagine Ventures", israelOnly: true },
@@ -68,7 +69,8 @@ export const SEED_FUNDS: SeedFund[] = [
   { name: "Cerca Partners", website: "https://www.cerca-partners.com", israelOnly: true },
   { name: "Shaked Ventures", israelOnly: true },
   { name: "Inimiti Capital Partners", israelOnly: true },
-  { name: "GreenSoil Investments", israelOnly: true },
+  // Not Israel-only: portfolio includes Procore (US, NYSE: PCOR).
+  { name: "GreenSoil Investments" },
   { name: "Janvest Capital Partners", israelOnly: true },
   { name: "NextGear Ventures", israelOnly: true },
   { name: "Atooro Fund", israelOnly: true },
@@ -84,7 +86,8 @@ export const SEED_FUNDS: SeedFund[] = [
   { name: "Krypton Ventures", israelOnly: true },
   { name: "Elevator Ventures", israelOnly: true },
   { name: "Kaedan Capital", israelOnly: true },
-  { name: "Collider Ventures", israelOnly: true },
+  // Not Israel-only: invests in crypto globally (RedStone, StakeWise, Hummingbot...).
+  { name: "Collider Ventures" },
   { name: "365x Scale Up", israelOnly: true },
   { name: "Cardumen Capital", israelOnly: true },
   { name: "J-Ventures", website: "https://www.j-ventures.com" },

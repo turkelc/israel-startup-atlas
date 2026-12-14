@@ -19,6 +19,7 @@ import { geminiJson, hasGemini } from "./gemini";
 import { domainOf, normalizeName, resolveCompany } from "./ingest";
 import { slugify } from "./format";
 import { describesCompany, pageIdentityText } from "./describe";
+import { PORTFOLIO_NO_EVIDENCE, portfolioIsraelEvidence } from "./company-guards";
 
 const NOT_COMPANIES =
   /linkedin|twitter|x\.com|facebook|instagram|youtube|medium\.com|crunchbase|github|google|apple\.com|wix|webflow|wordpress|hubspot|calendly|typeform|vimeo|spotify|podcasts|substack|bit\.ly|t\.co|glassdoor|angel\.co|wellfound|f6s|cookiebot|onetrust|gstatic|cloudflare|jsdelivr|schema\.org|w3\.org|apps\.apple|play\.google/;
@@ -306,7 +307,7 @@ export async function crawlFund(investorId: number, log: (s: string) => void = (
   const existing = await db.select().from(companies);
   const byDomain = new Map(existing.filter((c) => c.domain).map((c) => [c.domain, c]));
 
-  let added = 0, linked = 0, skipped = 0;
+  let added = 0, linked = 0, skipped = 0, pending = 0;
   for (let i = 0; i < cands.length; i += 5) {
     if (cands.length > 25 && i > 0 && i % 25 === 0) log(`    ${i}/${cands.length} processed…`);
     await Promise.all(
@@ -346,19 +347,21 @@ export async function crawlFund(investorId: number, log: (s: string) => void = (
             }
           }
           if (!company) {
-            const israel =
-              (await siteIsraelEvidence(site.finalUrl, site.html)) ??
-              (inv.israelOnly ? `Israel-focused fund: ${inv.name} portfolio` : null);
+            const israel = portfolioIsraelEvidence(await siteIsraelEvidence(site.finalUrl, site.html), inv);
             const name = cand.name || nameFromTitle(site.html, realDomain);
-            // Israeli funds back companies abroad too: without Israel evidence, only link companies we already track.
-            const known = existing.find((c) => !c.domain && slugify(c.name) === slugify(name));
-            if (!israel && !known) {
-              await remember(original, "no Israel evidence");
-              return void skipped++;
-            }
-            const res = await resolveCompany({ name, website: `https://${realDomain}`, origin: "portfolio" });
+            // Israeli funds back companies abroad too: without Israel evidence a new company starts hidden for
+            // review (a company we already track is only linked, never hidden here).
+            const res = await resolveCompany({
+              name,
+              website: `https://${realDomain}`,
+              origin: "portfolio",
+              hiddenReason: israel ? null : PORTFOLIO_NO_EVIDENCE,
+            });
             company = res.company;
-            if (res.created) added++;
+            if (res.created) {
+              added++;
+              if (!israel) pending++;
+            }
             await db
               .update(companies)
               .set({
@@ -385,7 +388,7 @@ export async function crawlFund(investorId: number, log: (s: string) => void = (
       })
     );
   }
-  const status = `ok: ${cands.length} links, ${linked} new portfolio links, ${added} new companies, ${skipped} skipped (no Israel evidence or unreachable)`;
+  const status = `ok: ${cands.length} links, ${linked} new portfolio links, ${added} new companies (${pending} hidden pending review: no Israel evidence), ${skipped} skipped (unreachable or site does not name the company)`;
   await db.update(investors).set({ portfolioUrl, crawlStatus: status, lastCrawledAt: now }).where(eq(investors.id, inv.id));
   return { fund: inv.name, status, added, linked, skipped };
 }

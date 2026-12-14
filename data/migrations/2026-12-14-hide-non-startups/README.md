@@ -8,7 +8,7 @@ The code in the PR can be merged before or after this file runs; neither depends
 touch rows whose `hidden_reason` is empty, and exits are inserted only if the company has none of that type.
 
 ## What it changes
-### 1. Hides 27 companies (`hidden_reason`; nothing is deleted, acquisition records stay)
+### 1. Hides 30 companies (`hidden_reason`; nothing is deleted, acquisition records stay)
 - `not an Israeli company`, from **board discovery**: 966 Nebius, 967 MongoDB, 968 Veracyte, 970 Figma,
   972 Astera Labs, 984 Wolt, 985 WorldQuant.
 - `not an Israeli company`, from **news**:
@@ -31,6 +31,11 @@ touch rows whose `hidden_reason` is empty, and exits are inserted only if the co
   Edikted is Israeli-founded: started in Tel Aviv in 2020, HQ now in Los Angeles, office in Ramat Gan
   ([Wikipedia](https://en.wikipedia.org/wiki/Edikted), [Kveller](https://www.kveller.com/is-edikted-gen-zs-favorite-fashion-brand-israeli/)).
   "Not an Israeli company" would be wrong, so it is hidden as a duplicate instead.
+- `not an Israeli company`: 917 Procore, Procore Technologies, a US company
+  ([Nasdaq profile](https://www.nasdaq.com/market-activity/stocks/pcor): procore.com, North America; NYSE: PCOR).
+  From the GreenSoil portfolio.
+- `not a startup`: 771 Meitav, the Meitav investment house, listed on TASE. From the BRM Group portfolio.
+- `pending review: portfolio company without Israel evidence`: 877 Flex (see section 4).
 - `pending review: origin unknown`: 969 Interview Engineering.
 - `not a company: unnamed in the source`: 956, 957, 958, 959, 960, 975, 976.
 - `not a startup`: 978 Netafim, 979 Arkia. Their acquisition records stay in the table; the site no longer
@@ -47,6 +52,28 @@ touch rows whose `hidden_reason` is empty, and exits are inserted only if the co
 ### 3. Sets status for those 22 companies exactly as `recomputeCompany` derives it
 - IPO → `Public`, acquisition → `Acquired`, `is_unicorn = 0`.
 - They then stop getting Growth Signals tiers, which are given only to Active companies.
+
+### 4. Fixes Flex (877)
+- **What was wrong:** the website lookup matched Flex Ltd. (flex.com), a Singapore-based manufacturer listed as
+  Nasdaq: FLEX.
+- **The right company:** Hanaco's own portfolio page names it: "Flex", founded in 2019, lets renters split
+  monthly rent, location New York, USA, LinkedIn `getflex`
+  ([hanacovc.com/companies/flex](https://hanacovc.com/companies/flex/)). getflex.com is its site.
+- **Changes:**
+  - website and domain → getflex.com;
+  - tagline → Hanaco's description, with Hanaco's page as `tagline_source`.
+- **Cleared** (everything that came from flex.com): HQ (was the default "Israel"), description, logo, Israel
+  evidence, website status, and the careers board (`ats_provider` / `ats_board_token`).
+- The 30 jobs already scraped from flex.com/careers stay in `job_postings`. They are never shown, because the
+  company is hidden.
+- Neither Hanaco nor getflex.com gives Israel evidence, so it is hidden as
+  `pending review: portfolio company without Israel evidence`. It is likely `not an Israeli company`.
+
+### 5. Clears `israel_only` for three funds that invest abroad
+- Collider Ventures, Hanaco Ventures, GreenSoil Investments. The same change is in `src/db/seed-funds.ts`.
+- A company in their portfolio no longer counts as Israeli because of the fund alone.
+- Already-visible companies are not hidden by this. The new data-quality trend check lists them (see the review
+  list).
 
 ## How the listed companies were found
 Every visible `Active` company (live export of 14 Dec, 06:03 UTC) was compared with:
@@ -82,16 +109,19 @@ sed '/^BEGIN;/,$d' data/migrations/2026-12-14-hide-non-startups/fix.sql | turso 
 turso db shell israel-startup-atlas < data/migrations/2026-12-14-hide-non-startups/fix.sql
 ```
 **Expected preview:**
-- PREVIEW 1: 27 rows, `hidden_reason` empty.
+- PREVIEW 1: 30 rows, `hidden_reason` empty.
 - PREVIEW 2: 22 rows, all `Active`.
 - PREVIEW 3: 0 rows.
+- PREVIEW 5: one row, Flex on flex.com, and no company on getflex.com.
+- PREVIEW 6: 3 funds with `israel_only` 1.
 - PREVIEW 4: the existing acquisition rows of Arkia, Netafim and the placeholders.
 
 **Expected checks at the end:**
-- CHECK 1: 27 hidden.
+- CHECK 1: 30 hidden.
 - CHECK 2: 16 Public and 6 Acquired, `is_unicorn` 0.
 - CHECK 3: 0.
 - CHECK 4: 0.
+- CHECK 5: Flex on getflex.com with HQ, logo, evidence and board empty; the 3 funds with `israel_only` 0.
 
 If PREVIEW 2 shows a name that differs from the file, that company's statements do nothing. Tell Claude rather
 than editing ids by hand.
@@ -101,7 +131,7 @@ Afterwards, refresh the Growth Signals sheet and recalculate before any release.
 ## Rollback
 A company whose exit INSERT was skipped (it already had one) keeps that older row.
 ```sql
-UPDATE companies SET hidden_reason = NULL WHERE id IN (931,932,933,937,938,939,940,952,956,957,958,959,960,966,967,968,969,970,972,975,976,978,979,980,983,984,985);
+UPDATE companies SET hidden_reason = NULL WHERE id IN (771,877,917,931,932,933,937,938,939,940,952,956,957,958,959,960,966,967,968,969,970,972,975,976,978,979,980,983,984,985);
 -- exits added by this file, matched by company and exact source URL, then status back to Active:
 DELETE FROM acquisitions WHERE
   (target_company_id = 605 AND source_url = 'https://investors.jfrog.com/news/news-details/2020/JFrog-Announces-Pricing-of-Its-Initial-Public-Offering/default.aspx')
@@ -128,6 +158,16 @@ DELETE FROM acquisitions WHERE
   OR (target_company_id = 954 AND source_url = 'https://www.businesswire.com/news/home/20250213904509/en/Mediaocean-Completes-Acquisition-of-Innovid-Creating-the-Premier-Global-Independent-Omnichannel-Ad-Tech-Platform');
 UPDATE companies SET status = 'Active' WHERE id IN (605,17,24,25,606,673,681,768,868,886,906,962,963,778,699,903,1,539,721,508,676,954);
 ```
+Flex (877) and the three funds. These are the values in the local snapshot; compare them with your PREVIEW 5 and 6
+output, which shows the production values:
+```sql
+UPDATE companies SET website = 'https://flex.com', domain = 'flex.com', hq_city = 'Israel',
+  tagline = 'Flex is the manufacturing partner of choice for streamlined product lifecycles. From design to end of life, our end-to-end services optimize efficiency.',
+  tagline_source = 'https://flex.com/', logo_url = 'https://flex.com/wp-content/uploads/2023/03/logo.svg',
+  israel_evidence = 'Israel-focused fund: Hanaco Ventures portfolio', ats_provider = 'web', ats_board_token = 'https://flex.com/careers'
+  WHERE id = 877 AND name = 'Flex' AND domain = 'getflex.com';
+UPDATE investors SET israel_only = 1 WHERE slug IN ('collider-ventures','hanaco-ventures','greensoil-investments');
+```
 `is_unicorn` is restored by the next `recomputeCompany` of each company.
 
 ## Manual review list (not changed by this file)
@@ -135,14 +175,6 @@ UPDATE companies SET status = 'Active' WHERE id IN (605,17,24,25,606,673,681,768
 - 977 **Astroscale Israel**: the Israeli unit of Astroscale (Japan), formerly Effective Space Solutions, sold to
   Kela for about $4.75M ([Dealroom](https://dealroom.co/news/178157-kela-buys-astroscale-s-israel-unit-for-4-75m-eyes-20-000-us-drones-a-mon/)).
   It is in Israel but is a corporate unit, not a startup. Left visible; suggested reason: `not a startup`.
-- 877 **Flex** (flex.com): the record describes Flex Ltd. (Singapore-based manufacturer, Nasdaq: FLEX, the
-  same website per [Nasdaq](https://www.nasdaq.com/market-activity/stocks/flex)). It came from the Hanaco
-  Ventures portfolio, so the intended company is probably a different "Flex" and the website lookup picked the
-  wrong site. Not hidden and not marked Public until the right company is known.
-- 917 **Procore** (procore.com): Procore Technologies, a US company (NYSE: PCOR), from the GreenSoil
-  portfolio. Likely `not an Israeli company`; not hidden without your decision.
-- 771 **Meitav** (meitav.co.il): Meitav investment house, TASE-listed. Not a startup; suggested reason
-  `not a startup`.
 - 903 **NextFerm**: marked Public by this file; it has since suspended operations and was reclassified as a
   shell company on TASE ([Globes](https://en.globes.co.il/en/article-food-tech-co-nextferm-suspends-operations-1001506800)).
 - 677 **Spectral** (spectralops.io): acquired by Check Point in 2022 (not verified with a source here).
@@ -157,6 +189,12 @@ UPDATE companies SET status = 'Active' WHERE id IN (605,17,24,25,606,673,681,768
   - 941 Xternity: Tel Aviv ([TechStartups](https://techstartups.com/2022/11/07/israeli-gaming-startup-xternity-launches-4-5-million-funding-boost-adoption-web3-games/)).
   - 946 Hats Finance: Tel Aviv ([Startupim](https://startupim.com/company/hats-finance)).
   - 947 nReach: Tel Aviv ([Startup Nation Central](https://finder.startupnationcentral.org/company_page/nreach-io)).
-- Root cause still open: the portfolio crawler creates every portfolio company with HQ "Israel", even for
-  funds that invest globally (Collider, Vintage, Hanaco, GreenSoil). The same pending-review approach as for
-  board discovery would fix it, but it changes the main source of new companies, so it needs your decision.
+- **Visible companies whose only Israel evidence was Collider, Hanaco or GreenSoil** (44 in the local snapshot;
+  35 stay visible after this file). The new trend check `fund_only_israel_evidence` lists them after the fund
+  flags change. Examples:
+  - Hanaco: Divvy, Amount, Route, Grain, Creature Comforts.
+  - GreenSoil: Dealpath, Palmetto, Kaarta, Oxygen8, Qflow.
+
+  Several are Israeli (Via, Pontera, Hyro, Speedata) and several look non-Israeli. Not hidden here: each needs a
+  source.
+- The other 55 funds marked `israelOnly` in `seed-funds.ts` were not re-checked.

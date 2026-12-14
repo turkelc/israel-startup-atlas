@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { discoveryReviewReason, isPendingReview, isPlaceholderCompanyName, israeliEvidenceFound } from "./company-guards";
+import { discoveryReviewReason, isPendingReview, isPlaceholderCompanyName, israeliEvidenceFound, PORTFOLIO_NO_EVIDENCE, portfolioIsraelEvidence } from "./company-guards";
 
 test("placeholder names from news are caught", () => {
   for (const n of [
@@ -44,4 +44,15 @@ test("discovery review reason", () => {
   assert.equal(isPendingReview(r), true);
   assert.equal(isPendingReview("not an Israeli company"), false);
   assert.equal(isPendingReview(null), false);
+});
+
+test("portfolio companies: visible only with site evidence or an Israel-only fund", () => {
+  const israeliFund = { name: "Team8", israelOnly: 1 };
+  const globalFund = { name: "Collider Ventures", israelOnly: 0 };
+  assert.equal(portfolioIsraelEvidence("Tel Aviv on homepage", globalFund), "Tel Aviv on homepage");
+  assert.equal(portfolioIsraelEvidence(null, israeliFund), "Israel-focused fund: Team8 portfolio");
+  // RedStone in Collider's portfolio: no Israel on its site, fund not Israel-only -> hidden for review
+  assert.equal(portfolioIsraelEvidence(null, globalFund), null);
+  assert.equal(PORTFOLIO_NO_EVIDENCE, "pending review: portfolio company without Israel evidence");
+  assert.equal(isPendingReview(PORTFOLIO_NO_EVIDENCE), true);
 });

@@ -7,8 +7,8 @@
 -- Apply (after a backup):
 --   turso db shell israel-startup-atlas < data/migrations/2026-12-14-hide-non-startups/fix.sql
 
--- PREVIEW 1: companies this file hides (expect 27 rows, all with hidden_reason empty)
-SELECT id, name, origin, status, hidden_reason FROM companies WHERE id IN (966,967,968,970,972,984,985,969,956,957,958,959,960,975,976,978,979,980,983,931,932,933,937,938,939,940,952) ORDER BY id;
+-- PREVIEW 1: companies this file hides (expect 30 rows, all with hidden_reason empty)
+SELECT id, name, origin, status, hidden_reason FROM companies WHERE id IN (966,967,968,970,972,984,985,969,956,957,958,959,960,975,976,978,979,980,983,931,932,933,937,938,939,940,917,771,877,952) ORDER BY id;
 
 -- PREVIEW 2: companies that get a sourced exit (expect 22 rows, all status Active)
 SELECT id, name, status, is_unicorn, hidden_reason FROM companies WHERE id IN (605,17,24,25,606,673,681,768,868,886,906,962,963,778,699,903,1,539,721,508,676,954) ORDER BY id;
@@ -16,8 +16,14 @@ SELECT id, name, status, is_unicorn, hidden_reason FROM companies WHERE id IN (6
 -- PREVIEW 3: exit rows these companies already have (expect 0 rows; an existing row means that INSERT is skipped)
 SELECT id, target_company_id, target_name, exit_type, acquirer_name, announced_date FROM acquisitions WHERE target_company_id IN (605,17,24,25,606,673,681,768,868,886,906,962,963,778,699,903,1,539,721,508,676,954);
 
+-- PREVIEW 5: Flex as it is now (expect domain flex.com) and no other company on getflex.com (expect 1 row only)
+SELECT id, name, website, domain, hq_city, substr(tagline, 1, 60) AS tagline, logo_url, israel_evidence, ats_provider, ats_board_token FROM companies WHERE id = 877 OR domain = 'getflex.com';
+
+-- PREVIEW 6: funds whose Israel-only flag is cleared (expect 3 rows, israel_only 1)
+SELECT id, slug, name, israel_only FROM investors WHERE slug IN ('collider-ventures','hanaco-ventures','greensoil-investments');
+
 -- PREVIEW 4: acquisition records of hidden companies that stay (Arkia, Netafim, placeholders): nothing here changes
-SELECT id, target_company_id, target_name, acquirer_name, announced_date FROM acquisitions WHERE target_company_id IN (966,967,968,970,972,984,985,969,956,957,958,959,960,975,976,978,979,980,983,931,932,933,937,938,939,940,952) ORDER BY target_company_id;
+SELECT id, target_company_id, target_name, acquirer_name, announced_date FROM acquisitions WHERE target_company_id IN (966,967,968,970,972,984,985,969,956,957,958,959,960,975,976,978,979,980,983,931,932,933,937,938,939,940,917,771,877,952) ORDER BY target_company_id;
 
 BEGIN;
 
@@ -74,6 +80,12 @@ UPDATE companies SET hidden_reason = 'not an Israeli company', updated_at = strf
 UPDATE companies SET hidden_reason = 'not an Israeli company', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 939 AND name = 'Start9' AND hidden_reason IS NULL;
 -- Index Coop: portfolio; DAO founded by Set Labs (San Francisco)
 UPDATE companies SET hidden_reason = 'not an Israeli company', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 940 AND name = 'Index Coop' AND hidden_reason IS NULL;
+-- Procore: portfolio (GreenSoil); Procore Technologies, US, NYSE: PCOR
+UPDATE companies SET hidden_reason = 'not an Israeli company', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 917 AND name = 'Procore' AND hidden_reason IS NULL;
+-- Meitav: portfolio (BRM Group); Meitav investment house, TASE-listed
+UPDATE companies SET hidden_reason = 'not a startup', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 771 AND name = 'Meitav' AND hidden_reason IS NULL;
+-- Flex: portfolio (Hanaco); the right company is Flex, New York (getflex.com); data fixed in section 4
+UPDATE companies SET hidden_reason = 'pending review: portfolio company without Israel evidence', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 877 AND name = 'Flex' AND hidden_reason IS NULL;
 -- Edikted UK: UK storefront (edikted.co.uk) of Edikted (id 773, Israeli-founded)
 UPDATE companies SET hidden_reason = 'duplicate of Edikted', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 952 AND name = 'Edikted UK' AND hidden_reason IS NULL;
 
@@ -192,10 +204,27 @@ UPDATE companies SET status = 'Acquired', is_unicorn = 0, updated_at = strftime(
 UPDATE companies SET status = 'Acquired', is_unicorn = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 676 AND name = 'Flow Security' AND status = 'Active' AND EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 676 AND exit_type = 'Acquisition');
 UPDATE companies SET status = 'Acquired', is_unicorn = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 954 AND name = 'Innovid' AND status = 'Active' AND EXISTS (SELECT 1 FROM acquisitions WHERE target_company_id = 954 AND exit_type = 'Acquisition');
 
+-- 4. Flex (877): the website lookup matched Flex Ltd. (flex.com, Singapore manufacturer). Hanaco's portfolio page
+--    names the company it backs: Flex, New York, rent splitting, getflex (https://hanacovc.com/companies/flex/).
+--    Website corrected; everything taken from flex.com is cleared: tagline, HQ, logo, Israel evidence, careers board.
+--    The 30 jobs already scraped from flex.com/careers stay in job_postings (never shown: the company is hidden).
+UPDATE companies SET website = 'https://getflex.com', domain = 'getflex.com',
+  tagline = 'Lets residential renters split monthly rent into multiple payments', tagline_source = 'https://hanacovc.com/companies/flex/',
+  description = '', hq_city = '', logo_url = NULL, israel_evidence = NULL, website_status = NULL, website_checked_at = NULL,
+  ats_provider = NULL, ats_board_token = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+  WHERE id = 877 AND name = 'Flex' AND domain = 'flex.com'
+    AND NOT EXISTS (SELECT 1 FROM companies WHERE domain = 'getflex.com');
+
+-- 5. Funds that invest outside Israel are not Israel-only: their portfolio no longer counts as Israel evidence.
+--    (src/db/seed-funds.ts sets the same on the next portfolio crawl.)
+UPDATE investors SET israel_only = 0 WHERE slug = 'collider-ventures' AND name = 'Collider Ventures' AND israel_only = 1;
+UPDATE investors SET israel_only = 0 WHERE slug = 'hanaco-ventures' AND name = 'Hanaco Ventures' AND israel_only = 1;
+UPDATE investors SET israel_only = 0 WHERE slug = 'greensoil-investments' AND name = 'GreenSoil Investments' AND israel_only = 1;
+
 COMMIT;
 
--- CHECK 1: expect 27 rows, each with its new hidden_reason
-SELECT id, name, hidden_reason FROM companies WHERE id IN (966,967,968,970,972,984,985,969,956,957,958,959,960,975,976,978,979,980,983,931,932,933,937,938,939,940,952) ORDER BY id;
+-- CHECK 1: expect 30 rows, each with its new hidden_reason
+SELECT id, name, hidden_reason FROM companies WHERE id IN (966,967,968,970,972,984,985,969,956,957,958,959,960,975,976,978,979,980,983,931,932,933,937,938,939,940,917,771,877,952) ORDER BY id;
 -- CHECK 2: expect 22 rows: 16 Public, 6 Acquired, is_unicorn 0
 SELECT id, name, status, is_unicorn FROM companies WHERE id IN (605,17,24,25,606,673,681,768,868,886,906,962,963,778,699,903,1,539,721,508,676,954) ORDER BY status, id;
 -- CHECK 3: expect 0 (no visible company with an exit row is still Active)
@@ -203,3 +232,6 @@ SELECT COUNT(*) AS exit_but_active FROM companies c WHERE c.hidden_reason IS NUL
   AND EXISTS (SELECT 1 FROM acquisitions a WHERE a.target_company_id = c.id);
 -- CHECK 4: expect 0 (no exit without a source)
 SELECT COUNT(*) AS exits_without_source FROM acquisitions WHERE source_url IS NULL OR source_url = '';
+-- CHECK 5: Flex on getflex.com, cleared fields; funds israel_only 0
+SELECT id, name, domain, hq_city, logo_url, israel_evidence, ats_provider, hidden_reason FROM companies WHERE id = 877;
+SELECT slug, israel_only FROM investors WHERE slug IN ('collider-ventures','hanaco-ventures','greensoil-investments');
