@@ -23,16 +23,8 @@ export default async function SignalsPage({ searchParams }: { searchParams: Prom
         <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">
           Growth signs of Israeli startups from sourced funding rounds and open jobs. Relevance for a product category is
           inferred, never purchase intent. <Link href="/about#growth-signals" className="text-blue-600 hover:underline">How the scores work</Link>
+          {data.batch && <span className="text-slate-400"> · Updated {formatDate((data.batch.jobsAsOf ?? data.batch.batchDate).slice(0, 10))}</span>}
         </p>
-        {data.batch && (
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500 mt-1.5">
-            <span>Batch <span className="font-mono">{data.batch.id}</span></span>
-            <span>Scoring rules {data.batch.rulesVersion}</span>
-            <span>Data as of {formatDate((data.batch.jobsAsOf ?? data.batch.batchDate).slice(0, 10))}</span>
-            <span>{data.companies.length} of {data.batch.populationSize} companies scored</span>
-            {data.hiddenCount > 0 && <span>{data.hiddenCount} hidden: no funding or job data</span>}
-          </div>
-        )}
       </div>
 
       {!data.batch || !data.rules ? (
@@ -70,6 +62,15 @@ export default async function SignalsPage({ searchParams }: { searchParams: Prom
               </div>
             </section>
           )}
+
+          <p className="text-[11px] text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
+            <span className="font-semibold text-slate-600">About this data:</span>
+            <span>Batch <span className="font-mono">{data.batch.id}</span></span>
+            <span>Scoring rules {data.batch.rulesVersion}</span>
+            <span>{data.companies.length} of {data.batch.populationSize} companies scored</span>
+            {data.hiddenCount > 0 && <span>{data.hiddenCount} hidden: no funding or job data</span>}
+            <Link href="/about#growth-signals" className="text-blue-600 hover:underline">Methodology</Link>
+          </p>
         </>
       )}
     </div>

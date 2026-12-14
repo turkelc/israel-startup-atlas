@@ -47,7 +47,8 @@ for (const [name, custom] of [["panel.html", "1"], ["panel-unavailable.html", "0
   const init = X.panelInit(payload.rules, { custom, rv: payload.rules.version });
   fs.writeFileSync(path.join(outDir, name), render("Panel.html", panelData, { ...config, atlasOrigin: "http://localhost:3100", init }));
 }
-fs.writeFileSync(path.join(outDir, "panel-frame.html"), '<!DOCTYPE html><body style="margin:0;background:#eee;display:flex;gap:16px;padding:16px">' +
-  '<iframe src="panel.html" style="width:300px;height:600px;border:0;background:#fff"></iframe>' +
-  '<iframe src="panel-unavailable.html" style="width:300px;height:600px;border:0;background:#fff"></iframe></body>');
-console.log(`${payload.companies.length} companies, payload ${(X.jsonForHtml(payload).length / 1024).toFixed(0)} KB -> ${outDir}/index.html, rules.html`);
+// The panel embedded like the Atlas does: full width (desktop), phone width, and the "next release" state.
+fs.writeFileSync(path.join(outDir, "panel-frame.html"), '<!DOCTYPE html><body style="margin:0;background:#eee;padding:16px;display:grid;gap:16px;grid-template-columns:1150px">' +
+  '<iframe src="panel.html" style="width:1150px;height:260px;border:0;background:#fff"></iframe>' +
+  '<iframe src="panel-unavailable.html" style="width:1150px;height:260px;border:0;background:#fff"></iframe>' +
+  '<iframe src="panel.html" style="width:358px;height:640px;border:0;background:#fff"></iframe></body>');

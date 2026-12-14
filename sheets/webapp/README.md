@@ -14,12 +14,14 @@ reasons for each score. It is embedded on the Atlas `/signals` page and also wor
   manifest is read on every visit, so a new release is served as soon as it is published.
 
 ## Control panel on the Atlas (`?view=panel`)
-The Atlas `/signals` page embeds the same web app as a compact control panel: score type, weight sliders with a
-live total, **Apply weights**, **Reset to published**, and the "Built with Google Apps Script" line. It has no
+The Atlas `/signals` page embeds the same web app as a compact, horizontal control panel above the table (stacked
+on phones): score type, weight sliders side by side with a live total, **Apply weights**, **Reset to published**, and the "Built with Google Apps Script" line. It has no
 company list; the full page at the plain `/exec` URL stays as it is.
 
 - **Apply** sends `{ type: "atlas-signals-weights", v: 1, action: "apply", score, rules_version, weights }` with
   `window.top.postMessage`, only to the origin of `ATLAS_BASE_URL`, never `*`. **Reset** sends `action: "reset"`.
+  The panel also sends `action: "resize"` with its content height (and its own frame height), so the Atlas sizes
+  the iframe to fit, with no inner scrollbar.
 - **Atlas checks** (`src/lib/signals-custom.ts`):
   - the sender's origin is an Apps Script sandbox origin (`https://n-…-script.googleusercontent.com`);
   - the message comes from the page's own iframe;

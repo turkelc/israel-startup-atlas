@@ -110,3 +110,13 @@ test("cleanWeights and sameWeights", () => {
   assert.ok(sameWeights(w, { ...w }));
   assert.equal(sameWeights(w, { ...w, funding: (w.funding ?? 0) + 1 }), false);
 });
+
+test("panel resize messages: whole pixel heights in range only", () => {
+  const { rules } = setup();
+  const v = rules.version;
+  const m = (x: object) => parsePanelMessage({ type: MESSAGE_TYPE, v: 1, action: "resize", ...x }, rules, v);
+  assert.deepEqual(m({ height: 210, viewport: 600 }), { action: "resize", height: 210, viewport: 600 });
+  for (const bad of [{}, { height: 210 }, { height: 10, viewport: 600 }, { height: 99999, viewport: 600 }, { height: 210.5, viewport: 600 }, { height: "210", viewport: 600 }, { height: 210, viewport: -1 }]) {
+    assert.equal(m(bad), null, JSON.stringify(bad));
+  }
+});
