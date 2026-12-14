@@ -194,3 +194,15 @@ test("control panel: posts only to the Atlas origin, starts from validated URL w
   assert.equal(fallback({ score: "__proto__" }).score, "growth");
   assert.equal(fallback({ rv: "<b>" }).atlasRulesVersion, null);
 });
+
+test("slider labels: effective shares sum to 100 and follow the proportions", () => {
+  assert.deepEqual(X.effectiveShares({ a: 88, b: 100, c: 50, d: 37 }), { a: 32, b: 36, c: 18, d: 14 });
+  assert.deepEqual(X.effectiveShares({ a: 40, b: 35, c: 15, d: 10 }), { a: 40, b: 35, c: 15, d: 10 });
+  assert.deepEqual(X.effectiveShares({ a: 1, b: 1, c: 1 }), { a: 34, b: 33, c: 33 });
+  assert.deepEqual(X.effectiveShares({ a: 0, b: 0 }), { a: 0, b: 0 });
+  assert.deepEqual(X.effectiveShares({ a: 0, b: 7 }), { a: 0, b: 100 });
+  assert.equal(X.weightText(88, 32), "88 → 32%");
+  for (const w of [{ a: 3, b: 3, c: 3 }, { a: 99, b: 1, c: 1, d: 1 }, { a: 13, b: 29, c: 71 }]) {
+    assert.equal(Object.values(X.effectiveShares(w)).reduce((s, v) => s + v, 0), 100);
+  }
+});

@@ -8,6 +8,7 @@ import { CompanyLogo } from "./CompanyLogo";
 import { FUNDING_STAGE_OPTIONS } from "@/lib/format";
 import type { SignalCompany, ScoreView } from "@/lib/signals-queries";
 import type { CustomResult, ScoreKey, Weights } from "@/lib/signals-custom";
+import { coverageText, coverageWeighted, meetsCoverage, MIN_COVERAGE_OPTIONS, scoreState, type ScoreLike, type ScoreState } from "@/lib/signals-states";
 
 const GTM = ["gtm_digital_advertising", "gtm_cloud_infrastructure", "gtm_recruitment"] as const;
 const TIER_OPTIONS = ["Tier 1", "Tier 2", "Tier 3", "No tier"];
@@ -27,16 +28,15 @@ function RankChange({ official, mine }: { official: number | undefined; mine: nu
     : <span className="text-red-700" title={`Rank ${mine}, official ${official}`}>▼ {-d}</span>;
 }
 
-/** The custom score with the official one beside it. */
-function CustomScore({ result, official, officialTier, showTier, rank }: {
+/** The custom score (with its state and coverage) and the official one beside it. */
+function CustomScore({ result, official, officialTier, showTier, rank, minTierCoverage }: {
   result: CustomResult | undefined; official: number | null; officialTier: number | null; showTier: boolean; rank: { official: number | undefined; mine: number | undefined };
+  minTierCoverage: number;
 }) {
+  const state = scoreState(result, minTierCoverage, showTier);
   return (
     <div className="text-right">
-      <div className="flex items-center justify-end gap-2">
-        {showTier && <TierPill tier={result?.tier ?? null} />}
-        <ScoreBar score={result?.score ?? null} />
-      </div>
+      <StateCell state={state} coverage={result?.coverage ?? null} align="right" />
       <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
         official {official === null ? "–" : Math.round(official)}{showTier && officialTier ? ` (T${officialTier})` : ""} · <RankChange {...rank} />
       </div>
@@ -51,13 +51,41 @@ function TierPill({ tier }: { tier: number | null }) {
   return <span className={`inline-block whitespace-nowrap text-[10px] font-semibold border rounded px-1.5 py-0.5 ${cls}`}>Tier {tier}</span>;
 }
 
-function ScoreBar({ score }: { score: number | null }) {
-  if (score === null) return <span className="text-slate-300">–</span>;
+function ScoreBar({ score }: { score: number }) {
   return (
     <div className="flex items-center gap-2 justify-end">
       <span className="font-semibold text-slate-900 tabular-nums">{Math.round(score)}</span>
       <div className="w-16 h-1.5 rounded bg-slate-100 overflow-hidden">
         <div className="h-full bg-blue-600" style={{ width: `${Math.max(0, Math.min(100, score))}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** "94 · 40% data" (amber below full data); the tooltip names the data the score rests on. */
+function Coverage({ coverage, label }: { coverage: number; label?: string }) {
+  return (
+    <span className={`text-[10px] whitespace-nowrap ${coverage < 0.999 ? "text-amber-700" : "text-slate-400"}`} title={label ? `${label}: share of the score's weight with data` : "Share of the score's weight with data"}>
+      {coverageText(coverage)}
+    </span>
+  );
+}
+
+/** One score in a distinct state: a tier, a score without a tier (and why), n/a or not eligible. Never a bare "–". */
+function StateCell({ state, coverage, label, align = "center" }: { state: ScoreState; coverage: number | null; label?: string; align?: "center" | "right" }) {
+  const justify = align === "right" ? "justify-end text-right" : "justify-center text-center";
+  if (state.kind === "na" || state.kind === "not_eligible") {
+    return <div className={`flex ${justify}`}><span className="text-[11px] text-slate-400 whitespace-nowrap cursor-help border-b border-dotted border-slate-300" title={state.title}>{state.text}</span></div>;
+  }
+  return (
+    <div className={`flex flex-col gap-0.5 ${align === "right" ? "items-end" : "items-center"}`} title={state.title}>
+      <div className={`flex items-center gap-1.5 ${justify}`}>
+        {state.kind === "tier" && <TierPill tier={state.tier} />}
+        {state.kind === "score" ? <ScoreBar score={state.score!} /> : <span className="font-semibold text-slate-800 tabular-nums">{state.score}</span>}
+      </div>
+      <div className="leading-tight">
+        {coverage !== null && <Coverage coverage={coverage} label={label} />}
+        {(state.kind === "no_tier" || state.kind === "no_tier_coverage") && <span className="text-[10px] text-slate-500 whitespace-nowrap"> · {state.text}</span>}
       </div>
     </div>
   );
@@ -154,15 +182,19 @@ export function SignalDetail({ c, labels }: { c: SignalCompany; labels: Record<s
   );
 }
 
-export function SignalsExplorer({ companies, labels, rulesVersion, category, onCategoryChange, custom = null }: {
+type SortMode = "score" | "coverage_weighted";
+
+export function SignalsExplorer({ companies, labels, rulesVersion, category, onCategoryChange, custom = null, minTierCoverage = 0.75 }: {
   companies: SignalCompany[]; labels: Record<string, string>; rulesVersion: string;
-  category: string; onCategoryChange: (v: string) => void; custom?: CustomView | null;
+  category: string; onCategoryChange: (v: string) => void; custom?: CustomView | null; minTierCoverage?: number;
 }) {
   const [tiers, setTiers] = useState<string[]>([]);
   const [sector, setSector] = useState<string[]>([]);
   const [stage, setStage] = useState<string[]>([]);
   const [open, setOpen] = useState<number | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [sortMode, setSortMode] = useState<SortMode>("score");
+  const [minCoverage, setMinCoverage] = useState(0);
 
   const sectors = useMemo(() => [...new Set(companies.map((c) => c.sector))].sort(), [companies]);
   const key: string = category || "growth";
@@ -178,12 +210,16 @@ export function SignalsExplorer({ companies, labels, rulesVersion, category, onC
         return tiers.includes(t ? `Tier ${t}` : "No tier");
       }));
     }
+    // The score the list is sorted and filtered by: custom, product category or Growth.
+    const view = (c: SignalCompany): ScoreLike | undefined =>
+      custom && custom.key === key ? custom.results.get(c.id) : category ? c.gtm[category] : c.growth;
+    if (minCoverage > 0) list = list.filter((c) => { const v = view(c); return !!v && v.score !== null && meetsCoverage(v.coverage, minCoverage); });
     const by = (c: SignalCompany) => {
-      if (custom && custom.key === key) return custom.results.get(c.id)?.score ?? -1;
-      return category ? c.gtm[category]?.score ?? -1 : c.growth.score ?? -1;
+      const v = view(c);
+      return sortMode === "coverage_weighted" ? coverageWeighted(v) : v?.score ?? -1;
     };
     return [...list].sort((a, b) => by(b) - by(a) || a.name.localeCompare(b.name));
-  }, [companies, category, key, custom, tiers, sector, stage]);
+  }, [companies, category, key, custom, tiers, sector, stage, sortMode, minCoverage]);
 
   const visible = showAll ? filtered : filtered.slice(0, TOP);
   const growthCustom = customFor("growth");
@@ -214,9 +250,31 @@ export function SignalsExplorer({ companies, labels, rulesVersion, category, onC
             <MultiSelect allLabel="All Funding Stages" options={FUNDING_STAGE_OPTIONS} selected={stage} onChange={setStage} />
           </div>
         </div>
-        <div className="text-xs text-slate-600 font-semibold pt-3">
-          {filtered.length} companies
-          {custom ? `, sorted by your ${labels[custom.key] ?? custom.key} weights` : category ? `, sorted by ${labels[category] ?? category} score` : ", sorted by Growth score"}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-3">
+          <div className="text-xs text-slate-600 font-semibold">
+            {filtered.length} companies
+            {custom ? `, sorted by your ${labels[custom.key] ?? custom.key} weights` : category ? `, sorted by ${labels[category] ?? category} score` : ", sorted by Growth score"}
+            {sortMode === "coverage_weighted" && " × data coverage"}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <label className="flex items-center gap-1.5 text-slate-500">
+              Sort
+              <select value={sortMode} onChange={(e) => setSortMode(e.target.value as SortMode)}
+                className="px-2 py-1.5 border border-slate-200 rounded-lg bg-white outline-none text-slate-700"
+                title="Coverage-weighted: score × share of the weight with data, so scores built on little data rank lower">
+                <option value="score">Score</option>
+                <option value="coverage_weighted">Coverage-weighted (score × coverage)</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5 text-slate-500">
+              Minimum data coverage
+              <select value={minCoverage} onChange={(e) => setMinCoverage(Number(e.target.value))}
+                className="px-2 py-1.5 border border-slate-200 rounded-lg bg-white outline-none text-slate-700"
+                title="Applies to the score the list is sorted by">
+                {MIN_COVERAGE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -266,15 +324,10 @@ export function SignalsExplorer({ companies, labels, rulesVersion, category, onC
                       </td>
                       <td className="py-3 px-3">
                         {growthCustom ? (
-                          <CustomScore result={g} official={c.growth.score} officialTier={null} showTier={false}
+                          <CustomScore result={g} official={c.growth.score} officialTier={null} showTier={false} minTierCoverage={minTierCoverage}
                             rank={{ official: growthCustom.officialRank.get(c.id), mine: growthCustom.customRank.get(c.id) }} />
                         ) : (
-                          <ScoreBar score={c.growth.score} />
-                        )}
-                        {(g ? g.coverageLabel : c.growth.coverageLabel) !== "Full data" && (
-                          <div className="text-[10px] text-amber-700 text-right mt-0.5" title="Share of the score's weight with data">
-                            {g ? g.coverageLabel : c.growth.coverageLabel}
-                          </div>
+                          <StateCell state={scoreState(c.growth, minTierCoverage, false)} coverage={c.growth.coverage} label={c.growth.coverageLabel} align="right" />
                         )}
                       </td>
                       {GTM.map((k) => {
@@ -283,9 +336,9 @@ export function SignalsExplorer({ companies, labels, rulesVersion, category, onC
                           <td key={k} className="py-3 px-3 text-center">
                             {cv ? (
                               <CustomScore result={cv.results.get(c.id)} official={c.gtm[k]?.score ?? null} officialTier={c.gtm[k]?.tier ?? null} showTier
-                                rank={{ official: cv.officialRank.get(c.id), mine: cv.customRank.get(c.id) }} />
+                                minTierCoverage={minTierCoverage} rank={{ official: cv.officialRank.get(c.id), mine: cv.customRank.get(c.id) }} />
                             ) : (
-                              <TierPill tier={c.gtm[k]?.tier ?? null} />
+                              <StateCell state={scoreState(c.gtm[k], minTierCoverage)} coverage={c.gtm[k] && c.gtm[k].score !== null ? c.gtm[k].coverage : null} label={c.gtm[k]?.coverageLabel} />
                             )}
                           </td>
                         );
@@ -303,6 +356,12 @@ export function SignalsExplorer({ companies, labels, rulesVersion, category, onC
             </tbody>
           </table>
         </div>
+        <p className="border-t border-slate-100 px-4 py-2 text-[11px] text-slate-500">
+          Each score shows the share of its weight with data. <b className="font-semibold">n/a</b> not enough data (hover for the missing inputs) ·{" "}
+          <b className="font-semibold">no tier</b> below the Tier 3 threshold · <b className="font-semibold">no tier – needs {Math.round(minTierCoverage * 100)}% data</b> too little data for a tier ·{" "}
+          <b className="font-semibold">not eligible</b> public or acquired.{" "}
+          <Link href="/about#growth-signals" className="text-blue-600 hover:underline">Methodology</Link>
+        </p>
         {filtered.length > TOP && (
           <div className="border-t border-slate-100 px-4 py-2.5 text-center">
             <button type="button" onClick={() => setShowAll(!showAll)} className="text-xs font-semibold text-blue-600 hover:underline">

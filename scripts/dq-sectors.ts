@@ -15,6 +15,7 @@
  *   npx tsx scripts/dq-sectors.ts --apply-gemini   also write the cached high-confidence Gemini sectors
  *   --refresh   re-fetch homepages instead of using data/cache/homepage-descriptions.json
  *   --seed N    seed for the random sample (default 20261213), so a reviewed sample can be reproduced
+ *   --ids 1,2,3 only these companies (still only visible ones in "Other")
  *
  * Existing taglines are never overwritten. Low-confidence and textless companies are listed in
  * data/cache/sector-review.csv.
@@ -87,7 +88,9 @@ ${JSON.stringify(batch)}`;
   const refresh = process.argv.includes("--refresh");
   const seed = arg("--seed", 20261213);
   const maxCalls = arg("--max-calls", 12);
-  const targets = (await db.select().from(companies)).filter((c) => !c.hiddenReason && c.sector === "Other");
+  // --ids 1,2,3 limits the run to these companies (e.g. a backfill list); default: every visible "Other".
+  const only = process.argv.includes("--ids") ? new Set(String(process.argv[process.argv.indexOf("--ids") + 1]).split(",").map(Number)) : null;
+  const targets = (await db.select().from(companies)).filter((c) => !c.hiddenReason && c.sector === "Other" && (!only || only.has(c.id)));
 
   const cache: Record<string, HomepageDescription> = !refresh && existsSync(CACHE) ? JSON.parse(readFileSync(CACHE, "utf8")) : {};
   // Unreachable sites are retried on every run; many parallel requests fail spuriously, so 4 at a time + 1 retry.
