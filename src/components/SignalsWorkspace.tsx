@@ -11,8 +11,11 @@ import {
 
 type Batch = { id: string; batchDate: string; jobsAsOf: string | null };
 
-const DEFAULT_FRAME_HEIGHT = 230;
+/** The panel's frame never shrinks below this, whatever a resize message says. */
+const MIN_FRAME_HEIGHT = 180;
 const MAX_FRAME_HEIGHT = 1400;
+/** No resize message by then: the panel did not load (slow start, or the browser blocks Google frames). */
+const PANEL_TIMEOUT_MS = 15000;
 
 /** The score shown for a company and key: official, from the page data. */
 function officialScore(c: SignalCompany, key: ScoreKey): number | null {
@@ -34,8 +37,11 @@ export function SignalsWorkspace({
   const [category, setCategory] = useState("");
   const [custom, setCustom] = useState<CustomView | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  // Sized by the panel's own resize messages; this default fits the horizontal panel before the first one arrives.
-  const [frameHeight, setFrameHeight] = useState(DEFAULT_FRAME_HEIGHT);
+  // Sized by the panel's own resize messages. Until the first one arrives, CSS gives a fallback height that fits
+  // the whole panel (stacked on narrow screens) and the frame may scroll, so it is never hidden or clipped.
+  const [frameHeight, setFrameHeight] = useState<number | null>(null);
+  const [panelState, setPanelState] = useState<"loading" | "ready" | "timeout">("loading");
+  const [frameLoaded, setFrameLoaded] = useState(false);
 
   // The iframe URL is fixed at first render (changing it would reload the panel).
   const [src] = useState(() => {
@@ -117,12 +123,20 @@ export function SignalsWorkspace({
         // Anything Google's wrapper shows above the panel (a banner) is the frame's height minus the panel's view.
         const current = frame.current?.clientHeight ?? 0;
         const chrome = m.viewport > 0 && current > m.viewport ? current - m.viewport : 0;
-        setFrameHeight(Math.min(MAX_FRAME_HEIGHT, m.height + chrome));
+        setFrameHeight(Math.max(MIN_FRAME_HEIGHT, Math.min(MAX_FRAME_HEIGHT, m.height + chrome)));
+        setPanelState("ready");
       } else void apply(m.key, m.weights);
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [src, rules, apply, reset]);
+
+  // The panel reports its height as soon as it renders; no report means it did not load.
+  useEffect(() => {
+    if (!src) return;
+    const t = window.setTimeout(() => setPanelState((s) => (s === "loading" ? "timeout" : s)), PANEL_TIMEOUT_MS);
+    return () => window.clearTimeout(t);
+  }, [src]);
 
   // A shared link (?score=…&w=…) opens with those weights.
   useEffect(() => {
@@ -149,10 +163,23 @@ export function SignalsWorkspace({
               Full page <ExternalLink className="w-3 h-3" />
             </a>
           </div>
-          <iframe
-            ref={frame} src={src} title="Scoring weights" loading="lazy" referrerPolicy="no-referrer" scrolling="no"
-            className="w-full border-0 block" style={{ height: frameHeight }}
-          />
+          <div className="relative">
+            {panelState === "loading" && !frameLoaded && (
+              <div className="absolute inset-x-0 top-0 z-10 px-4 py-3 text-xs text-slate-400 pointer-events-none" aria-hidden="true">Loading the scoring panel…</div>
+            )}
+            <iframe
+              ref={frame} src={src} title="Scoring weights" referrerPolicy="no-referrer" onLoad={() => setFrameLoaded(true)}
+              className={`relative w-full border-0 block ${frameHeight === null ? "h-[520px] lg:h-[230px]" : ""}`}
+              style={frameHeight === null ? { minHeight: MIN_FRAME_HEIGHT } : { height: frameHeight }}
+            />
+          </div>
+          {panelState === "timeout" && (
+            <p className="px-4 pb-3 text-xs text-slate-600">
+              If the scoring panel above stays empty or does not respond, your browser may be blocking embedded Google Apps
+              Script pages (for example with strict tracking protection, or when signed in to several Google accounts).{" "}
+              <a href={panelUrl!} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">Open the scoring explorer on its own page</a>.
+            </p>
+          )}
         </section>
       )}
       <div className="min-w-0 space-y-3">
