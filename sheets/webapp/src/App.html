@@ -11,8 +11,8 @@
     var safeUrl = function (u) { return /^https?:\/\//i.test(String(u || "")) ? String(u) : null; };
     var link = function (text, url) { var u = safeUrl(url); return u ? '<a href="' + esc(u) + '" rel="noopener noreferrer">' + esc(text) + "</a>" : esc(text); };
 
-    $("rules-link").href = CONFIG.selfUrl + "?page=rules";
-    $("source-link").href = CONFIG.sourceUrl;
+    $("rules-link").href = $("rules-link-top").href = CONFIG.selfUrl + "?page=rules";
+    $("source-link").href = $("source-link-top").href = CONFIG.sourceUrl;
     $("atlas-link").href = CONFIG.atlasBase + "/signals";
 
     if (!DATA.ok) {
