@@ -11,6 +11,9 @@ import {
 
 type Batch = { id: string; batchDate: string; jobsAsOf: string | null };
 
+const DEFAULT_FRAME_HEIGHT = 230;
+const MAX_FRAME_HEIGHT = 1400;
+
 /** The score shown for a company and key: official, from the page data. */
 function officialScore(c: SignalCompany, key: ScoreKey): number | null {
   return key === "growth" ? c.growth.score : c.gtm[key]?.score ?? null;
@@ -31,6 +34,8 @@ export function SignalsWorkspace({
   const [category, setCategory] = useState("");
   const [custom, setCustom] = useState<CustomView | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // Sized by the panel's own resize messages; this default fits the horizontal panel before the first one arrives.
+  const [frameHeight, setFrameHeight] = useState(DEFAULT_FRAME_HEIGHT);
 
   // The iframe URL is fixed at first render (changing it would reload the panel).
   const [src] = useState(() => {
@@ -108,7 +113,12 @@ export function SignalsWorkspace({
       const m = parsePanelMessage(e.data, rules, rules.version);
       if (!m) return;
       if (m.action === "reset") reset();
-      else void apply(m.key, m.weights);
+      else if (m.action === "resize") {
+        // Anything Google's wrapper shows above the panel (a banner) is the frame's height minus the panel's view.
+        const current = frame.current?.clientHeight ?? 0;
+        const chrome = m.viewport > 0 && current > m.viewport ? current - m.viewport : 0;
+        setFrameHeight(Math.min(MAX_FRAME_HEIGHT, m.height + chrome));
+      } else void apply(m.key, m.weights);
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -127,17 +137,23 @@ export function SignalsWorkspace({
   const label = useMemo(() => (custom ? labels[custom.key] ?? custom.key : ""), [custom, labels]);
 
   return (
-    <div className={src ? "grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)] gap-4 items-start" : ""}>
+    <div className="space-y-3">
       {src && (
-        <aside className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden lg:sticky lg:top-20">
-          <div className="px-4 pt-3 pb-2 border-b border-slate-100 flex items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">Customize the scoring</h2>
+        <section className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+          <div className="px-4 pt-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">Customize the scoring for your GTM goals</h2>
+              <p className="text-xs text-slate-500">Weight the signals that matter for what you sell.</p>
+            </div>
             <a href={panelUrl!} target="_blank" rel="noopener noreferrer" className="text-[11px] text-blue-600 hover:underline inline-flex items-center gap-0.5">
               Full page <ExternalLink className="w-3 h-3" />
             </a>
           </div>
-          <iframe ref={frame} src={src} title="Scoring weights" loading="lazy" referrerPolicy="no-referrer" className="w-full border-0 block" style={{ height: 600 }} />
-        </aside>
+          <iframe
+            ref={frame} src={src} title="Scoring weights" loading="lazy" referrerPolicy="no-referrer" scrolling="no"
+            className="w-full border-0 block" style={{ height: frameHeight }}
+          />
+        </section>
       )}
       <div className="min-w-0 space-y-3">
         {note && <div className="text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-3 py-2">{note}</div>}

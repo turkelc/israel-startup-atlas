@@ -5,33 +5,54 @@
     <?!= include_("Styles") ?>
     <style>
       html, body { background: #fff; }
-      .wrap.panel-wrap { max-width: none; padding: 12px 14px 10px; }
-      .panel-wrap .label { margin-top: 0; }
-      .panel-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+      .wrap.panel-wrap { max-width: none; padding: 12px 16px 10px; }
+      /* Horizontal on the Atlas (score type | sliders side by side | actions), stacked when narrow. */
+      .panel-grid { display: grid; grid-template-columns: 232px minmax(0, 1fr) 160px; gap: 18px; align-items: start; }
+      .weights-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 14px; }
+      .weights-row .weight { margin: 0; display: flex; flex-direction: column; justify-content: space-between; }
+      .weights-row .weight-head { min-height: 32px; align-items: flex-start; }
+      .weights-row .weight-head span:first-child { font-size: 11.5px; line-height: 1.3; }
+      .weights-row input[type="range"] { width: 100%; margin: 4px 0 0; }
+      .total { margin-top: 8px; justify-content: flex-start; gap: 6px; }
+      .actions { display: grid; gap: 6px; }
+      .actions .btn { padding: 8px 10px; text-align: center; }
       .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
       .btn.primary:hover:not(:disabled) { background: var(--blue-dark); }
       .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-      .status { min-height: 16px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+      .status { min-height: 15px; font-size: 11px; line-height: 1.35; color: var(--muted); }
       .status.ok { color: #047857; }
-      .notice { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--blue-50); border: 1px solid var(--blue-100); font-size: 11px; color: var(--navy); }
-      .stack { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--muted); line-height: 1.5; }
+      .notice { margin-top: 10px; padding: 7px 10px; border-radius: 8px; background: var(--blue-50); border: 1px solid var(--blue-100); font-size: 11px; color: var(--navy); }
+      .stack { margin-top: 10px; padding-top: 7px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--muted); line-height: 1.5; }
       .stack a { font-weight: 600; }
-      .weight { margin-bottom: 8px; }
+      @media (max-width: 760px) {
+        .panel-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+        .weights-row { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+        .weights-row .weight-head { min-height: 0; }
+        .weights-row .weight { display: block; }
+        .actions { grid-template-columns: 1fr 1fr; }
+        .actions .status { grid-column: 1 / -1; }
+      }
     </style>
   </head>
   <body>
-    <div class="wrap panel-wrap">
+    <div class="wrap panel-wrap" id="wrap">
       <div id="panel">
-        <span class="label">Score</span>
-        <div class="seg" id="types" role="group" aria-label="Score type"></div>
-        <span class="label" style="margin-top: 12px">Weights</span>
-        <div id="weights"></div>
-        <div class="total"><span>Total <b id="total">0</b> <span id="total-note"></span></span></div>
-        <div class="panel-actions">
-          <button class="btn" id="reset" type="button">Reset to published</button>
-          <button class="btn primary" id="apply" type="button">Apply weights</button>
+        <div class="panel-grid">
+          <div>
+            <span class="label">Score</span>
+            <div class="seg" id="types" role="group" aria-label="Score type"></div>
+          </div>
+          <div>
+            <span class="label">Weights</span>
+            <div class="weights-row" id="weights"></div>
+            <div class="total"><span>Total <b id="total">0</b> <span id="total-note"></span></span></div>
+          </div>
+          <div class="actions">
+            <button class="btn primary" id="apply" type="button">Apply weights</button>
+            <button class="btn" id="reset" type="button">Reset to published</button>
+            <div class="status" id="status" role="status" aria-live="polite"></div>
+          </div>
         </div>
-        <div class="status" id="status" role="status" aria-live="polite"></div>
         <div class="notice" id="notice" hidden></div>
       </div>
       <div class="stack">
@@ -60,6 +81,19 @@
         $("source-link").href = CONFIG.sourceUrl;
 
         function notice(text) { $("notice").hidden = !text; $("notice").textContent = text || ""; }
+
+        // The Atlas sizes its iframe to the panel: report the content height (and this frame's own height, so the
+        // Atlas can add anything Google's wrapper shows above it). Only to the Atlas origin, only when embedded.
+        var lastHeight = 0;
+        function reportHeight() {
+          if (window.top === window.self || !CONFIG.atlasOrigin) return;
+          var h = Math.ceil($("wrap").getBoundingClientRect().bottom) + 2;
+          if (h === lastHeight) return;
+          lastHeight = h;
+          send({ action: "resize", height: h, viewport: window.innerHeight });
+        }
+        if (window.ResizeObserver) new ResizeObserver(reportHeight).observe($("wrap"));
+        window.addEventListener("load", reportHeight);
         if (!DATA.ok) {
           $("panel").innerHTML = '<div class="notice">' + esc(DATA.error) + "</div>";
           return;

@@ -65,7 +65,9 @@ export function cleanWeights(rules: any, key: ScoreKey, raw: unknown, partial = 
   return Object.values(out).some((v) => v > 0) ? out : null;
 }
 
-export type PanelMessage = { action: "reset" } | { action: "apply"; key: ScoreKey; weights: Weights };
+export type PanelMessage = { action: "reset" } | { action: "apply"; key: ScoreKey; weights: Weights } | { action: "resize"; height: number; viewport: number };
+
+const isInt = (v: unknown, min: number, max: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 
 /** A validated panel message, or null for anything else (other apps, other versions, bad values). */
 export function parsePanelMessage(data: unknown, rules: any, rulesVersion: string): PanelMessage | null {
@@ -73,6 +75,8 @@ export function parsePanelMessage(data: unknown, rules: any, rulesVersion: strin
   const d = data as Record<string, unknown>;
   if (d.type !== MESSAGE_TYPE || d.v !== 1) return null;
   if (d.action === "reset") return { action: "reset" };
+  // The panel's content height and its own frame height, so the iframe can fit it without a scrollbar.
+  if (d.action === "resize") return isInt(d.height, 60, 2000) && isInt(d.viewport, 0, 5000) ? { action: "resize", height: d.height, viewport: d.viewport } : null;
   if (d.action !== "apply" || d.rules_version !== rulesVersion || !isScoreKey(rules, d.score)) return null;
   const weights = cleanWeights(rules, d.score, d.weights, false);
   return weights ? { action: "apply", key: d.score, weights } : null;
