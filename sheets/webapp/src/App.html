@@ -74,7 +74,6 @@
       if (!id) return;
       state.weights[state.type][id] = Number(e.target.value);
       var v = $("v-" + id);
-      v.textContent = e.target.value;
       v.className = "val" + (Number(e.target.value) !== published()[id] ? " changed" : "");
       state.shown = PAGE;
       updateTotal();
@@ -88,8 +87,10 @@
     function updateTotal() {
       var w = state.weights[state.type];
       var t = Object.keys(w).reduce(function (s, k) { return s + Number(w[k]); }, 0);
+      var shares = X.effectiveShares(w);
+      Object.keys(w).forEach(function (id) { var v = $("v-" + id); if (v) v.textContent = X.weightText(w[id], shares[id]); });
       $("total").textContent = t;
-      $("total-note").textContent = t === 100 ? "" : t === 0 ? "(no weight: nothing can be scored)" : "(scaled to 100)";
+      $("total-note").textContent = t === 0 ? "(no weight: nothing can be scored)" : "";
       $("reset").disabled = !isChanged();
     }
 

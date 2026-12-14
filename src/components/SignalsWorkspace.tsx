@@ -197,6 +197,7 @@ export function SignalsWorkspace({
         <SignalsExplorer
           companies={companies} labels={labels} rulesVersion={rules.version}
           category={category} onCategoryChange={setCategory} custom={custom}
+          minTierCoverage={Number(rules.params.min_coverage_tier ?? 0.75)}
         />
       </div>
     </div>

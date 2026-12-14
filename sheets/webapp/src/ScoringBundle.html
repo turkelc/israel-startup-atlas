@@ -835,6 +835,34 @@ var AtlasExplorer = (function () {
   }
 
   // ---------------------------------------------------------------------------------------------------------
+  // Slider labels: raw weights are relative, so each is shown with its effective share after scaling
+
+  /**
+   * { id: whole-number percent } that sum to exactly 100 (largest remainder), or all 0 when the total is 0.
+   * The score itself uses the exact proportions; the rounding is only for display.
+   */
+  function effectiveShares(weights) {
+    var ids = Object.keys(weights || {});
+    var total = ids.reduce(function (s, id) { return s + Math.max(0, Number(weights[id]) || 0); }, 0);
+    var out = {};
+    if (!total) { ids.forEach(function (id) { out[id] = 0; }); return out; }
+    var parts = ids.map(function (id, i) {
+      var exact = (100 * Math.max(0, Number(weights[id]) || 0)) / total;
+      out[id] = Math.floor(exact);
+      return { id: id, rest: exact - Math.floor(exact), i: i };
+    });
+    var left = 100 - ids.reduce(function (s, id) { return s + out[id]; }, 0);
+    parts.sort(function (a, b) { return b.rest - a.rest || a.i - b.i; });
+    for (var k = 0; k < left; k++) out[parts[k].id]++;
+    return out;
+  }
+
+  /** "88 → 32%": the slider value and its effective share. */
+  function weightText(raw, share) {
+    return String(raw) + " \u2192 " + share + "%";
+  }
+
+  // ---------------------------------------------------------------------------------------------------------
   // Control panel (?view=panel), embedded on the Atlas /signals page
 
   /** "https://host" of an http(s) URL, or null. The panel posts only to this origin. */
@@ -873,6 +901,7 @@ var AtlasExplorer = (function () {
 
   return {
     FORMAT_VERSION: FORMAT_VERSION, NO_FUNDING: NO_FUNDING, originOf: originOf, panelInit: panelInit,
+    effectiveShares: effectiveShares, weightText: weightText,
     parseRelease: parseRelease, buildPayload: buildPayload, jsonForHtml: jsonForHtml, chunk: chunk,
     publishedWeights: publishedWeights, rulesWithWeights: rulesWithWeights, facets: facets, rank: rank, explain: explain,
     stageOf: stageOf, sectorOf: sectorOf,
