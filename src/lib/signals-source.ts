@@ -14,6 +14,7 @@ import { fundingStage, roundCategory, safeJsonParseArray } from "./format";
 import { jobCountry } from "./geo";
 import { jobKey } from "./job-history";
 import { visibleJobs } from "./job-count";
+import { isPlaceholderCompanyName } from "./company-guards";
 
 export const SIGNALS_SCHEMA_VERSION = 1;
 export const STALE_AFTER_DAYS = 3;
@@ -70,7 +71,10 @@ export interface SignalsSource {
 const maxOf = (xs: (string | null | undefined)[]) => xs.reduce<string | null>((m, x) => (x && (!m || x > m) ? x : m), null);
 
 export async function buildSignalsSource(now = new Date()): Promise<SignalsSource> {
-  const visible = (await db.select().from(companies)).filter((c) => !c.hiddenReason).sort((a, b) => a.id - b.id);
+  // Placeholder names ("Stealth Startup") are left out even if a record slipped through unhidden.
+  const visible = (await db.select().from(companies))
+    .filter((c) => !c.hiddenReason && !isPlaceholderCompanyName(c.name))
+    .sort((a, b) => a.id - b.id);
   const ids = new Set(visible.map((c) => c.id));
 
   // The archive tables exist only after the job-archive migration; without them every company is "unknown".

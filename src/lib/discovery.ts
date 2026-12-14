@@ -12,6 +12,7 @@ import { companies, syncLogs } from "@/db/schema";
 import { geminiSearchJson, hasGemini } from "./gemini";
 import { ATS_PROVIDERS, parseBoardUrl } from "./ats-registry";
 import { resolveCompany } from "./ingest";
+import { discoveryReviewReason } from "./company-guards";
 import { syncCompanyJobs } from "./ats-sync";
 
 const CITIES = ["Tel Aviv", "Herzliya", "Haifa", "Jerusalem", "Petah Tikva", "Ramat Gan", "Ra'anana"];
@@ -53,7 +54,13 @@ Return [{"company": "name", "boardUrl": "the public ${p.name} board URL"}]. Only
         const jobs = await parsed.provider.fetchJobs(parsed.token);
         if (!jobs.some((j) => j.isIsrael)) continue; // verification
         verified++;
-        const { company, created: isNew } = await resolveCompany({ name: lead.company, origin: "ats_discovery" });
+        // A board with one Israeli job is not proof of an Israeli startup (MongoDB, Figma, Wolt...):
+        // a company created here stays hidden until reviewed. Attaching a board to a known company is unchanged.
+        const { company, created: isNew } = await resolveCompany({
+          name: lead.company,
+          origin: "ats_discovery",
+          hiddenReason: discoveryReviewReason(jobs.filter((j) => j.isIsrael).length, jobs.length),
+        });
         if (isNew) created++;
         if (!company.atsProvider) {
           await db
@@ -72,7 +79,7 @@ Return [{"company": "name", "boardUrl": "the public ${p.name} board URL"}]. Only
     syncType: "ats_discovery",
     status: "success",
     itemsProcessed: created,
-    message: `Board discovery: ${leads} leads, ${verified} verified Israeli boards, ${created} new companies.`,
+    message: `Board discovery: ${leads} leads, ${verified} verified Israeli boards, ${created} new companies (hidden pending review).`,
     createdAt: new Date().toISOString(),
   });
   return { status: "success", leads, verified, created };

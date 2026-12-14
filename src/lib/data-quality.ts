@@ -3,7 +3,8 @@
  * "hard" checks must be 0; "trend" checks are tracked over time.
  */
 import { db } from "@/db";
-import { companies, fundingRounds, investors, jobPostings, roundInvestors } from "@/db/schema";
+import { acquisitions, companies, fundingRounds, investors, jobPostings, roundInvestors } from "@/db/schema";
+import { isPlaceholderCompanyName } from "./company-guards";
 import { investorKey } from "./investor-key";
 import { isIsraelLocation } from "./format";
 import { normalizeName } from "./ingest";
@@ -68,6 +69,22 @@ export async function runDataQualityChecks(): Promise<Check[]> {
   const odd = rounds.filter((r) => normalizeRoundType(r.roundType).type !== r.roundType);
   const staleLastRound = visible.filter((c) => c.lastRoundType && normalizeRoundType(c.lastRoundType).type !== c.lastRoundType);
 
+  // Not Israeli startups: unnamed placeholders and unreviewed board-discovery companies must not be visible.
+  const placeholders = visible.filter((c) => isPlaceholderCompanyName(c.name));
+  const withRounds = new Set(rounds.map((r) => r.companyId));
+  const discoveryNoRounds = visible.filter((c) => c.origin === "ats_discovery" && !withRounds.has(c.id));
+
+  // Exit status: status is derived from the exits table (recomputeCompany), and the Growth Signals scoring
+  // gives tiers only to Active companies. A company with an exit row must not be Active, and the reverse.
+  const exits = await db.select().from(acquisitions);
+  const exitByCompany = new Map<number, string>();
+  for (const a of [...exits].sort((x, y) => (x.announcedDate ?? "").localeCompare(y.announcedDate ?? ""))) {
+    if (a.targetCompanyId) exitByCompany.set(a.targetCompanyId, a.exitType === "IPO" ? "Public" : "Acquired");
+  }
+  const exitButActive = visible.filter((c) => exitByCompany.has(c.id) && c.status === "Active");
+  const exitedNoSource = visible.filter((c) => (c.status === "Public" || c.status === "Acquired") && !exitByCompany.has(c.id));
+  const exitNoSource = exits.filter((a) => a.targetCompanyId && visibleIds.has(a.targetCompanyId) && !a.sourceUrl);
+
   return [
     { id: "dup_companies", label: "Duplicate companies (same domain or name)", kind: "hard", value: dupCompanies.length, examples: ex(dupCompanies) },
     { id: "dup_investors", label: "Confirmed duplicate investors (same merge key)", kind: "hard", value: dupInvestors.length, examples: ex(dupInvestors) },
@@ -85,6 +102,11 @@ export async function runDataQualityChecks(): Promise<Check[]> {
     { id: "investors_angel_with_firm_word", label: "Investors typed Angel whose name is a firm", kind: "hard", value: allInvestors.filter((i) => i.type === "Angel / Syndicate" && /\b(partners|capital|ventures?|fund|funds|vc|investments?|equity|management|holdings)\b/i.test(i.name)).length, examples: [] },
     { id: "rounds_odd_type", label: "Rounds whose stage label is not normalized", kind: "hard", value: odd.length, examples: ex([...new Set(odd.map((r) => r.roundType ?? ""))]) },
     { id: "stale_last_round", label: "Companies whose last round type is not normalized", kind: "hard", value: staleLastRound.length, examples: ex(staleLastRound.map((c) => `${c.name}: ${c.lastRoundType}`)) },
+    { id: "visible_placeholder_names", label: "Visible companies with a placeholder name", kind: "hard", value: placeholders.length, examples: ex(placeholders.map((c) => `${c.id} ${c.name}`)) },
+    { id: "visible_discovery_no_rounds", label: "Visible board-discovery companies without rounds", kind: "trend", value: discoveryNoRounds.length, examples: ex(discoveryNoRounds.map((c) => `${c.id} ${c.name}`)) },
+    { id: "exit_but_active", label: "Companies with an IPO or acquisition but status Active", kind: "hard", value: exitButActive.length, examples: ex(exitButActive.map((c) => `${c.id} ${c.name}`)) },
+    { id: "exited_without_exit_row", label: "Public/Acquired companies without a sourced exit row", kind: "hard", value: exitedNoSource.length, examples: ex(exitedNoSource.map((c) => `${c.id} ${c.name}: ${c.status}`)) },
+    { id: "exits_no_source", label: "Exits (IPO/acquisition) without a source", kind: "hard", value: exitNoSource.length, examples: ex(exitNoSource.map((a) => `${a.id} ${a.targetName}`)) },
     { id: "stage_categories", label: `Stage categories in use (of ${ROUND_CATEGORIES.length})`, kind: "trend", value: new Set(rounds.map((r) => roundCategory(r.roundType))).size, examples: [] },
   ];
 }

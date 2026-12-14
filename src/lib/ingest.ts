@@ -22,6 +22,7 @@ import {
   investorAliases,
 } from "@/db/schema";
 import { slugify } from "./format";
+import { isPlaceholderCompanyName } from "./company-guards";
 
 export interface DealEvent {
   kind: "funding" | "acquisition" | "ipo";
@@ -41,6 +42,8 @@ export interface DealEvent {
   notes?: string | null;
   summary?: string | null;
   sourceUrl: string;
+  /** Hide the company if this event creates it, e.g. when the source does not say it is Israeli. */
+  newCompanyHiddenReason?: string | null;
 }
 
 export type IngestResult =
@@ -72,6 +75,8 @@ export async function resolveCompany(input: {
   sector?: string | null;
   hqCity?: string | null;
   origin: "event" | "ats_discovery" | "portfolio" | "manual";
+  /** Set only on a company this call creates (e.g. "pending review: ..."); an existing company is never hidden here. */
+  hiddenReason?: string | null;
 }): Promise<{ company: typeof companies.$inferSelect; created: boolean }> {
   const name = input.name.trim();
   const domain = domainOf(input.website);
@@ -117,6 +122,7 @@ export async function resolveCompany(input: {
       totalFundingUsd: 0,
       isUnicorn: 0,
       origin: input.origin,
+      hiddenReason: input.hiddenReason ?? null,
       updatedAt: new Date().toISOString(),
     })
     .returning();
@@ -169,6 +175,7 @@ function sameAmount(a?: number | null, b?: number | null) {
 
 export async function ingestEvent(e: DealEvent): Promise<IngestResult> {
   if (!e.companyName?.trim()) return { status: "skipped", reason: "no company name" };
+  if (isPlaceholderCompanyName(e.companyName)) return { status: "skipped", reason: "company not named in the source" };
   if (!e.sourceUrl) return { status: "skipped", reason: "no source URL" };
   if (!/^\d{4}-\d{2}/.test(e.announcedDate || "")) return { status: "skipped", reason: "no date" };
   return e.kind === "acquisition" || e.kind === "ipo" ? ingestExit(e) : ingestRound(e);
@@ -182,6 +189,7 @@ async function ingestRound(e: DealEvent): Promise<IngestResult> {
     sector: e.sector,
     hqCity: e.hqCity,
     origin: "event",
+    hiddenReason: e.newCompanyHiddenReason ?? null,
   });
 
   // Same round reported by several outlets: same amount, or same month with no amount.
@@ -258,6 +266,7 @@ async function ingestExit(e: DealEvent): Promise<IngestResult> {
     sector: e.sector,
     hqCity: e.hqCity,
     origin: "event",
+    hiddenReason: e.newCompanyHiddenReason ?? null,
   });
 
   // An exit's price is the company's value (it feeds valuation and exit totals): for an IPO that is the

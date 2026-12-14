@@ -12,6 +12,7 @@ import { db } from "@/db";
 import { newsSignals, companies, syncLogs } from "@/db/schema";
 import { geminiJson, hasGemini } from "./gemini";
 import { ingestEvent, type DealEvent } from "./ingest";
+import { israeliEvidenceFound, NOT_ISRAELI_IN_SOURCE } from "./company-guards";
 import { SECTORS as TAXONOMY } from "./sectors";
 
 const SECTORS = [...TAXONOMY]; // one list for the whole app (src/lib/sectors.ts)
@@ -33,6 +34,7 @@ interface Extracted {
   investors?: string[];
   description?: string;
   sector?: string;
+  israeli_evidence?: string | null;
 }
 
 const SCHEMA = {
@@ -53,6 +55,7 @@ const SCHEMA = {
       investors: { type: "ARRAY", items: { type: "STRING" } },
       description: { type: "STRING" },
       sector: { type: "STRING", enum: SECTORS },
+      israeli_evidence: { type: "STRING", nullable: true },
     },
     required: ["i", "is_deal", "kind", "company"],
   },
@@ -62,7 +65,8 @@ const PROMPT = (list: string) => `You turn news headlines into startup deal reco
 Return one object per headline that reports a COMPLETED funding round, acquisition or IPO where the startup, acquired or listed company is Israeli or Israeli-founded.
 kind: "funding" for a round, "acquisition" for a purchase, "ipo" only when the shares have actually started trading (priced and listed, first trading day). An IPO filing, plan, "considering", "preparing" or confidential submission is not a deal.
 Set is_deal=false (or omit) for: fund launches by VCs, grants, government programs, rumours or "in talks", IPO plans, layoffs, product news, market reports, opinion.
-"company" is the startup that raised money, was acquired or listed, never the investor or buyer.
+"company" is the startup that raised money, was acquired or listed, never the investor or buyer. It must be the company's own name as written in the headline. If the headline does not name it ("stealth startup", "an Israeli startup", "3 Israeli startups", "<founder>'s startup"), set is_deal=false.
+"israeli_evidence": copy, word for word, the shortest part of the headline or summary that says the company is Israeli or Israeli-founded (e.g. "Israeli cyber startup", "Tel Aviv-based"). null if the text does not say so; do not infer it from the outlet, the investors or the name. A foreign company with an Israeli office or unit is not Israeli.
 "acquirer": for an acquisition, the buyer. For an IPO, the exchange and ticker as "EXCHANGE: TICKER" (e.g. "NASDAQ: XYZ", "TASE: ABC"); use only the exchange if the ticker is not stated. "amount_musd" for an IPO is the money raised in the offering; "valuation_musd" is the company's market value at the IPO price.
 Amounts, valuations and totals are in millions of USD as numbers (1.2 billion -> 1200); null if the headline does not state them. Do not guess.
 "round": Pre-Seed, Seed, Series A..H, Growth, Extension, or null. Put lead investors in lead_investors and the rest in investors.
@@ -119,6 +123,11 @@ export async function extractPendingSignals(limit = 60) {
           acquirerName: d.acquirer ?? null,
           summary: s.title,
           sourceUrl: s.url,
+          // An existing company is unaffected. A new one stays hidden for review unless the headline or
+          // summary itself says it is Israeli (Israeli outlets also report foreign deals).
+          newCompanyHiddenReason: israeliEvidenceFound(d.israeli_evidence, `${s.title} ${s.summary ?? ""}`)
+            ? null
+            : NOT_ISRAELI_IN_SOURCE,
         };
         const r = await ingestEvent(ev);
         if (r.status !== "skipped") {

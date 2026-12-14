@@ -41,5 +41,22 @@ async function step(name: string, fn: () => Promise<unknown>) {
   await step("funding history of new companies", () => historyPending(10));
   await step("career boards discovery", () => discoverIsraeliBoards());
   await step("jobs", () => syncAllCompanyJobs());
+  // Read-only. Reports failing checks as warnings in the Actions log and one sync_logs row; never fails the run.
+  await step("data quality checks", async () => {
+    const { runDataQualityChecks } = await import("../src/lib/data-quality");
+    const { db } = await import("../src/db");
+    const { syncLogs } = await import("../src/db/schema");
+    const checks = await runDataQualityChecks();
+    const failing = checks.filter((c) => c.kind === "hard" && c.value > 0);
+    for (const c of failing) console.log(`::warning::Data quality: ${c.label}: ${c.value}${c.examples.length ? ` (e.g. ${c.examples.join("; ")})` : ""}`);
+    await db.insert(syncLogs).values({
+      syncType: "data_quality",
+      status: failing.length ? "partial" : "success",
+      itemsProcessed: checks.length,
+      message: failing.length ? `${failing.length} failing: ${failing.map((c) => `${c.id}=${c.value}`).join(", ")}` : `All ${checks.length} checks pass.`,
+      createdAt: new Date().toISOString(),
+    });
+    return { failing: failing.map((c) => c.id) };
+  });
   process.exit(0);
 })();
