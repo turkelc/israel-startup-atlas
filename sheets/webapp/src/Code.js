@@ -24,7 +24,7 @@ function doGet(e) {
   t.payloadJson = data;
   t.configJson = AtlasExplorer.jsonForHtml({ selfUrl: ScriptApp.getService().getUrl(), atlasBase: atlasBase_(), sourceUrl: SOURCE_URL_ });
   return t.evaluate()
-    .setTitle(page === "Rules" ? "Growth Signals: published scoring rules" : "Growth Signals: customize the scoring")
+    .setTitle(page === "Rules" ? "Growth Signals for GTM Intelligence: published scoring rules" : "Growth Signals for GTM Intelligence: customize the scoring")
     .addMetaTag("viewport", "width=device-width, initial-scale=1")
     // Apps Script offers only DEFAULT (same origin) or ALLOWALL; ALLOWALL is required to embed it in the Atlas.
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);

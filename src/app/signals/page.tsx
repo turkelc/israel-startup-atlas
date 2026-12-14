@@ -7,7 +7,7 @@ import { formatDate } from "@/lib/format";
 import { scoringEmbedUrl } from "@/lib/signals-embed";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Growth Signals" };
+export const metadata: Metadata = { title: "Growth Signals for GTM Intelligence" };
 
 export default async function SignalsPage() {
   const data = await getSignalsPage();
@@ -16,7 +16,7 @@ export default async function SignalsPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-xl font-bold text-slate-900">Growth Signals</h1>
+        <h1 className="text-xl font-bold text-slate-900">Growth Signals for GTM Intelligence</h1>
         <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">
           Which Israeli startups show signs of growth, from sourced funding rounds and open jobs. Observed facts link to
           their source; relevance for a product category is inferred from those facts and never means a company plans to

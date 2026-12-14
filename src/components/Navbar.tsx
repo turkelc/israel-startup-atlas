@@ -18,7 +18,7 @@ const NAV_ITEMS = [
   { href: "/rounds", label: "Funding & Exits", icon: TrendingUp },
   { href: "/investors", label: "Investors", icon: Users },
   { href: "/jobs", label: "Open Jobs", icon: Briefcase },
-  { href: "/signals", label: "Growth Signals", icon: Activity },
+  { href: "/signals", label: "GTM Intelligence", icon: Activity },
   { href: "/about", label: "About", icon: Info },
 ];
 
