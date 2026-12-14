@@ -20,9 +20,9 @@ export default async function SignalsPage({ searchParams }: { searchParams: Prom
     <div className="space-y-4">
       <div>
         <h1 className="text-xl font-bold text-slate-900">Growth Signals for GTM Intelligence</h1>
-        <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">
+        <p className="text-xs text-slate-500 mt-0.5">
           Growth signs of Israeli startups from sourced funding rounds and open jobs. Relevance for a product category is
-          inferred, never purchase intent. <Link href="/about#growth-signals" className="text-blue-600 hover:underline">How the scores work</Link>
+          inferred, never {"purchase\u00a0intent"}. <Link href="/about#growth-signals" className="text-blue-600 hover:underline">How the scores work</Link>
           {data.batch && <span className="text-slate-400"> · Updated {formatDate((data.batch.jobsAsOf ?? data.batch.batchDate).slice(0, 10))}</span>}
         </p>
       </div>
