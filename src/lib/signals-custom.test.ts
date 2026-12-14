@@ -1,0 +1,112 @@
+/** Custom weights on /signals: browser rescoring matches the official scores, and every outside value is validated. */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import {
+  MESSAGE_TYPE, SCORE_KEYS, cleanWeights, isPanelOrigin, parsePanelMessage, publishedWeights, queryParams, ranks, rescore, sameWeights,
+  weightsFromQuery, weightsToQuery,
+} from "./signals-custom";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const req = createRequire(import.meta.url);
+const { fixture } = req("../../sheets/test/fixture.cjs");
+
+function setup() {
+  const { rules, batch } = fixture();
+  const inputs: Record<string, any> = {};
+  for (const c of batch.companies) inputs[String(c.company_id)] = JSON.parse(JSON.stringify(c.inputs)); // as stored: JSON round trip
+  const b = { batchDate: batch.batch_date, jobsAsOf: batch.jobs_as_of };
+  return { rules: JSON.parse(JSON.stringify(rules)), batch, inputs, b };
+}
+
+test("with the published weights, the browser rescoring equals the official scores for every company and score type", () => {
+  const { rules, batch, inputs, b } = setup();
+  assert.ok(batch.companies.length >= 7);
+  for (const key of SCORE_KEYS) {
+    const custom = rescore(inputs, rules, b, key, publishedWeights(rules, key));
+    for (const c of batch.companies) {
+      const off = c.scores[key];
+      const got = custom.get(c.company_id)!;
+      assert.deepEqual(
+        got,
+        { score: off.score, tier: off.tier ?? null, tierReason: off.tier_reason ?? null, coverage: off.coverage, coverageLabel: off.coverage_label, confidence: off.confidence },
+        `${key} company ${c.company_id}`,
+      );
+    }
+    // Same ranks as the official order.
+    const name = (id: number) => batch.companies.find((c: any) => c.company_id === id).name;
+    const official = ranks(batch.companies.map((c: any) => ({ id: c.company_id, name: c.name, score: c.scores[key].score })));
+    const mine = ranks([...custom].map(([id, r]) => ({ id, name: name(id), score: r.score })));
+    assert.deepEqual([...mine], [...official], key);
+  }
+});
+
+test("custom weights change scores, tiers and order; weights are relative", () => {
+  const { rules, inputs, b } = setup();
+  const key = "gtm_cloud_infrastructure";
+  const pub = publishedWeights(rules, key);
+  const doubled = Object.fromEntries(Object.entries(pub).map(([k, v]) => [k, v * 2]));
+  const a = rescore(inputs, rules, b, key, pub);
+  const d = rescore(inputs, rules, b, key, doubled);
+  for (const [id, r] of a) assert.equal(d.get(id)!.score, r.score, "scale invariant");
+  const first = Object.keys(pub)[0];
+  const only = Object.fromEntries(Object.keys(pub).map((k) => [k, k === first ? 100 : 0]));
+  const o = rescore(inputs, rules, b, key, only);
+  assert.ok([...o].some(([id, r]) => r.score !== a.get(id)!.score), "a different weighting changes some score");
+});
+
+test("panel messages: only a well-formed message for the live rules version is accepted", () => {
+  const { rules } = setup();
+  const v = rules.version;
+  const w = publishedWeights(rules, "growth");
+  const ok = { type: MESSAGE_TYPE, v: 1, action: "apply", score: "growth", rules_version: v, weights: w };
+  assert.deepEqual(parsePanelMessage(ok, rules, v), { action: "apply", key: "growth", weights: w });
+  assert.deepEqual(parsePanelMessage({ type: MESSAGE_TYPE, v: 1, action: "reset" }, rules, v), { action: "reset" });
+  const bad: unknown[] = [
+    null, "x", 1, [], {}, { ...ok, type: "other" }, { ...ok, v: 2 }, { ...ok, action: "delete" }, { ...ok, rules_version: "v0" },
+    { ...ok, score: "nope" }, { ...ok, score: "__proto__" }, { ...ok, weights: null }, { ...ok, weights: [1, 2] },
+    { ...ok, weights: { ...w, extra: 5 } }, { ...ok, weights: { ...w, funding: 101 } }, { ...ok, weights: { ...w, funding: -1 } },
+    { ...ok, weights: { ...w, funding: 1.5 } }, { ...ok, weights: { ...w, funding: "40" } }, { ...ok, weights: { ...w, funding: NaN } },
+    { ...ok, weights: Object.fromEntries(Object.keys(w).map((k) => [k, 0])) },
+    { ...ok, weights: Object.fromEntries(Object.entries(w).slice(1)) }, // a group missing
+  ];
+  for (const m of bad) assert.equal(parsePanelMessage(m, rules, v), null, JSON.stringify(m));
+});
+
+test("only Apps Script sandbox origins are accepted", () => {
+  assert.ok(isPanelOrigin("https://n-sawdou2ddb3zzdrufmzuuxg4jgi2qrz35mulwvq-0lu-script.googleusercontent.com"));
+  for (const o of [
+    "https://script.google.com", "http://n-abc-0lu-script.googleusercontent.com", "https://n-abc-0lu-script.googleusercontent.com.evil.com",
+    "https://evil.com/n-abc-0lu-script.googleusercontent.com", "https://x.n-abc-0lu-script.googleusercontent.com", "null", "",
+    "https://israel-startup-atlas.vercel.app",
+  ]) assert.equal(isPanelOrigin(o), false, o);
+});
+
+test("URL weights: round trip, partial, and anything malformed ignored", () => {
+  const { rules } = setup();
+  const key = "gtm_recruitment";
+  const w = publishedWeights(rules, key);
+  const changed = { ...w, [Object.keys(w)[0]]: 77 };
+  const q = new URLSearchParams(weightsToQuery(key, changed));
+  assert.deepEqual(weightsFromQuery(q.get("score"), q.get("w"), rules), { key, weights: changed });
+  const [first] = Object.keys(w);
+  assert.deepEqual(weightsFromQuery(key, `${first}:5`, rules), { key, weights: { ...w, [first]: 5 } }, "missing groups keep the published weight");
+  const invalid: [unknown, unknown][] = [
+    [key, ""], [key, `${first}:5,${first}:6`], [key, `${first}:1000`], [key, `${first}:-1`], [key, "nope:5"], [key, `${first}:5;x`],
+    ["growth", `${first}:5`], ["bad", `${first}:5`], [key, Array(30).fill(`${first}:5`).join(",")], [null, null], [key, 5],
+    [key, Object.keys(w).map((k) => `${k}:0`).join(",")], // every weight zero
+  ];
+  for (const [sc, ww] of invalid) assert.equal(weightsFromQuery(sc, ww, rules), null, `${sc} ${ww}`);
+  assert.deepEqual(queryParams("growth", "funding:40"), { score: "growth", w: "funding:40" });
+  assert.equal(queryParams("growth", "<script>"), null);
+  assert.equal(queryParams("x", "funding:40"), null);
+});
+
+test("cleanWeights and sameWeights", () => {
+  const { rules } = setup();
+  const w = publishedWeights(rules, "growth");
+  assert.deepEqual(cleanWeights(rules, "growth", w), w);
+  assert.equal(cleanWeights(rules, "growth", { ...w, ["constructor"]: 1 }), null);
+  assert.ok(sameWeights(w, { ...w }));
+  assert.equal(sameWeights(w, { ...w, funding: (w.funding ?? 0) + 1 }), false);
+});

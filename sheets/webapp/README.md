@@ -13,6 +13,35 @@ reasons for each score. It is embedded on the Atlas `/signals` page and also wor
 - **Cached.** The prepared data is cached (CacheService, 6 hours) under the release checksum. The small
   manifest is read on every visit, so a new release is served as soon as it is published.
 
+## Control panel on the Atlas (`?view=panel`)
+The Atlas `/signals` page embeds the same web app as a compact control panel: score type, weight sliders with a
+live total, **Apply weights**, **Reset to published**, and the "Built with Google Apps Script" line. It has no
+company list; the full page at the plain `/exec` URL stays as it is.
+
+- **Apply** sends `{ type: "atlas-signals-weights", v: 1, action: "apply", score, rules_version, weights }` with
+  `window.top.postMessage`, only to the origin of `ATLAS_BASE_URL`, never `*`. **Reset** sends `action: "reset"`.
+- **Atlas checks** (`src/lib/signals-custom.ts`):
+  - the sender's origin is an Apps Script sandbox origin (`https://n-…-script.googleusercontent.com`);
+  - the message comes from the page's own iframe;
+  - the payload is valid for the live batch's rules: known score type, the same rules version, whole-number
+    weights from 0 to 100 for that type's groups only, total above 0.
+- **Atlas rescoring:** the browser rescores every company with the shared core, from the inputs stored with the
+  live batch (`signal_inputs`), and shows the official score and rank change beside each custom one. The weights go
+  into the URL (`?score=…&w=id:40,…`), so a custom view can be shared.
+- **What the Atlas passes in the iframe URL:**
+  - `custom=1|0`: whether the live batch has stored inputs. With 0, the panel shows "Custom weights are available
+    from the next release".
+  - `rv`: the Atlas's rules version. If it differs from the published release's version, the panel waits for the
+    Atlas to show the latest release.
+  - `score` and `w`: a shared view's starting weights, validated again on the server.
+- **Tested:** postMessage from the deployed HtmlService frame to the embedding page works. Our page sits 3 frames
+  deep (Atlas → script.google.com → googleusercontent.com → user frame), and `window.top.postMessage` reaches the
+  Atlas with a real origin, because Google's sandbox includes `allow-same-origin`.
+
+`ATLAS_BASE_URL` (Script Property, optional) must be the Atlas's own origin, for example
+`https://israel-startup-atlas.vercel.app`. Messages to any other origin, such as a Vercel preview URL, are dropped
+by the browser.
+
 ## Why a separate Apps Script project
 A web app that runs as its owner lets any visitor call every top-level function of its project through
 `google.script.run`. The operations project (bound to the sheet) has functions that publish, recalculate and
@@ -34,6 +63,7 @@ sheets/webapp/
   src/Code.js             doGet and private helpers (server)
   src/Index.html          the explorer page        src/Rules.html   view-only copy of the published rules
   src/App.html            browser code             src/Styles.html  styles (Atlas palette)
+  src/Panel.html          the control panel embedded on the Atlas /signals page (?view=panel)
   src/Shared.js           generated: release + explorer code for the server
   src/ScoringBundle.html  generated: classify + scoring + explorer code for the browser
 ```
@@ -44,7 +74,7 @@ Local preview from an Atlas source export:
 ```
 node sheets/webapp/preview.cjs <source.json> <output-folder>
 ```
-It writes `index.html` and `rules.html`, which open in a browser.
+It writes `index.html`, `rules.html`, `panel.html` and `panel-frame.html` (the panel at the Atlas column width), which open in a browser.
 
 ## Deployment (manual, once)
 Do these steps in order. They use your Google account and Vercel. Never paste ids or URLs into the repo.
@@ -70,6 +100,7 @@ Do these steps in order. They use your Google account and Vercel. Never paste id
    appears on `/signals` only when this variable holds a valid Apps Script `/exec` URL and a release exists.
 
 ## Updating
+Any change under `sheets/webapp/src` (for example the control panel) needs a new deployment version:
 1. `cd sheets/webapp && npx @google/clasp@3.4.1 push --force`
 2. Deploy → Manage deployments → edit (pencil) the existing deployment → Version: **New version** → Deploy.
    Editing the existing deployment keeps the same `/exec` URL, so Vercel needs no change.

@@ -18,13 +18,24 @@ var DEFAULT_ATLAS_ = "https://israel-startup-atlas.vercel.app";
 var SOURCE_URL_ = "https://github.com/turkelc/israel-startup-atlas/tree/main/sheets";
 
 function doGet(e) {
-  var page = e && e.parameter && e.parameter.page === "rules" ? "Rules" : "Index";
+  var params = (e && e.parameter) || {};
+  var page = params.page === "rules" ? "Rules" : params.view === "panel" ? "Panel" : "Index";
   var t = HtmlService.createTemplateFromFile(page);
   var data = loadPayloadJson_();
-  t.payloadJson = data;
-  t.configJson = AtlasExplorer.jsonForHtml({ selfUrl: ScriptApp.getService().getUrl(), atlasBase: atlasBase_(), sourceUrl: SOURCE_URL_ });
+  var config = { selfUrl: ScriptApp.getService().getUrl(), atlasBase: atlasBase_(), sourceUrl: SOURCE_URL_ };
+  if (page === "Panel") {
+    // The panel needs the rules only, not the companies; it posts weights to the Atlas origin and nowhere else.
+    var payload = JSON.parse(data);
+    t.payloadJson = AtlasExplorer.jsonForHtml(payload.ok ? { ok: true, release: payload.release, rules: payload.rules } : payload);
+    config.atlasOrigin = AtlasExplorer.originOf(config.atlasBase);
+    config.init = payload.ok ? AtlasExplorer.panelInit(payload.rules, params) : null;
+  } else {
+    t.payloadJson = data;
+  }
+  t.configJson = AtlasExplorer.jsonForHtml(config);
+  var titles = { Rules: "published scoring rules", Panel: "scoring panel", Index: "customize the scoring" };
   return t.evaluate()
-    .setTitle(page === "Rules" ? "Growth Signals for GTM Intelligence: published scoring rules" : "Growth Signals for GTM Intelligence: customize the scoring")
+    .setTitle("Growth Signals for GTM Intelligence: " + titles[page])
     .addMetaTag("viewport", "width=device-width, initial-scale=1")
     // Apps Script offers only DEFAULT (same origin) or ALLOWALL; ALLOWALL is required to embed it in the Atlas.
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);

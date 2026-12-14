@@ -1,0 +1,161 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ExternalLink } from "lucide-react";
+import { SignalsExplorer, type CustomView } from "./SignalsExplorer";
+import type { ScoringRules, SignalCompany } from "@/lib/signals-queries";
+import {
+  isPanelOrigin, parsePanelMessage, publishedWeights, ranks, rescore, sameWeights, weightsFromQuery, weightsToQuery,
+  type ScoreKey, type Weights,
+} from "@/lib/signals-custom";
+
+type Batch = { id: string; batchDate: string; jobsAsOf: string | null };
+
+/** The score shown for a company and key: official, from the page data. */
+function officialScore(c: SignalCompany, key: ScoreKey): number | null {
+  return key === "growth" ? c.growth.score : c.gtm[key]?.score ?? null;
+}
+
+/**
+ * /signals with the Apps Script control panel: the panel (iframe) sends a score type and weights with postMessage,
+ * the table rescores every company in the browser and shows them next to the official scores.
+ */
+export function SignalsWorkspace({
+  companies, labels, rules, batch, customAvailable, panelUrl, initialQuery,
+}: {
+  companies: SignalCompany[]; labels: Record<string, string>; rules: ScoringRules; batch: Batch; customAvailable: boolean;
+  panelUrl: string | null; initialQuery: { score: string; w: string } | null;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const inputs = useRef<Record<string, unknown> | null>(null);
+  const [category, setCategory] = useState("");
+  const [custom, setCustom] = useState<CustomView | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  // The iframe URL is fixed at first render (changing it would reload the panel).
+  const [src] = useState(() => {
+    if (!panelUrl) return null;
+    const q = new URLSearchParams({ view: "panel", custom: customAvailable ? "1" : "0", rv: rules.version });
+    if (initialQuery) { q.set("score", initialQuery.score); q.set("w", initialQuery.w); }
+    return `${panelUrl}?${q.toString()}`;
+  });
+
+  const setUrl = useCallback((query: string | null) => {
+    const url = new URL(window.location.href);
+    url.search = query ?? "";
+    window.history.replaceState(null, "", url.toString());
+  }, []);
+
+  const reset = useCallback(() => {
+    setCustom(null);
+    setNote(null);
+    setUrl(null);
+  }, [setUrl]);
+
+  const apply = useCallback(async (key: ScoreKey, weights: Weights) => {
+    if (!customAvailable) return;
+    setCategory(key === "growth" ? "" : key);
+    if (sameWeights(weights, publishedWeights(rules, key))) {
+      // The published weights are the official scores.
+      setCustom(null);
+      setNote(null);
+      setUrl(null);
+      return;
+    }
+    try {
+      if (!inputs.current) {
+        setNote("Loading…");
+        const res = await fetch(`/api/signals/inputs?batch=${encodeURIComponent(batch.id)}`);
+        if (!res.ok) throw new Error(String(res.status));
+        const body = await res.json();
+        if (body.batchId !== batch.id) throw new Error("batch changed");
+        inputs.current = body.inputs;
+      }
+      const shown: Record<string, unknown> = {};
+      for (const c of companies) if (inputs.current![String(c.id)]) shown[String(c.id)] = inputs.current![String(c.id)];
+      const results = rescore(shown, rules, batch, key, weights);
+      setCustom({
+        key, weights, results, unscored: companies.filter((c) => (results.get(c.id)?.score ?? null) === null).length,
+        officialRank: ranks(companies.map((c) => ({ id: c.id, name: c.name, score: officialScore(c, key) }))),
+        customRank: ranks(companies.map((c) => ({ id: c.id, name: c.name, score: results.get(c.id)?.score ?? null }))),
+      });
+      setNote(null);
+      setUrl(weightsToQuery(key, weights));
+    } catch {
+      setNote("Custom weights could not be loaded. Reload the page to try again.");
+    }
+  }, [batch, companies, customAvailable, rules, setUrl]);
+
+  // Messages from our own panel only: Apps Script origin, sent from inside our iframe, valid payload.
+  useEffect(() => {
+    if (!src) return;
+    function fromOurFrame(source: MessageEventSource | null): boolean {
+      const target = frame.current?.contentWindow;
+      let w = source as Window | null;
+      try {
+        for (let i = 0; w && i < 6; i++) {
+          if (w === target) return true;
+          if (w.parent === w) return false;
+          w = w.parent;
+        }
+      } catch {
+        return false;
+      }
+      return false;
+    }
+    function onMessage(e: MessageEvent) {
+      if (!isPanelOrigin(e.origin) || !fromOurFrame(e.source)) return;
+      const m = parsePanelMessage(e.data, rules, rules.version);
+      if (!m) return;
+      if (m.action === "reset") reset();
+      else void apply(m.key, m.weights);
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [src, rules, apply, reset]);
+
+  // A shared link (?score=…&w=…) opens with those weights.
+  useEffect(() => {
+    if (!initialQuery) return;
+    const q = weightsFromQuery(initialQuery.score, initialQuery.w, rules);
+    if (q && customAvailable) void apply(q.key, q.weights);
+    else setUrl(null);
+    // Run once on page open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const label = useMemo(() => (custom ? labels[custom.key] ?? custom.key : ""), [custom, labels]);
+
+  return (
+    <div className={src ? "grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)] gap-4 items-start" : ""}>
+      {src && (
+        <aside className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden lg:sticky lg:top-20">
+          <div className="px-4 pt-3 pb-2 border-b border-slate-100 flex items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">Customize the scoring</h2>
+            <a href={panelUrl!} target="_blank" rel="noopener noreferrer" className="text-[11px] text-blue-600 hover:underline inline-flex items-center gap-0.5">
+              Full page <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+          <iframe ref={frame} src={src} title="Scoring weights" loading="lazy" referrerPolicy="no-referrer" className="w-full border-0 block" style={{ height: 600 }} />
+        </aside>
+      )}
+      <div className="min-w-0 space-y-3">
+        {note && <div className="text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-3 py-2">{note}</div>}
+        {custom && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-3 py-2">
+            <span>
+              <strong>Your weights, not the official scores</strong> ({label}). Each row shows the official score and how far the company moved.
+              {custom.unscored > 0 && ` ${custom.unscored} ${custom.unscored === 1 ? "company has" : "companies have"} too little data for a score with these weights.`}
+              {src && " Reset to published in the panel returns to the official scores."}
+            </span>
+            {!src && <button type="button" onClick={reset} className="font-semibold text-blue-700 hover:underline">Back to official scores</button>}
+          </div>
+        )}
+        <SignalsExplorer
+          companies={companies} labels={labels} rulesVersion={rules.version}
+          category={category} onCategoryChange={setCategory} custom={custom}
+        />
+      </div>
+    </div>
+  );
+}

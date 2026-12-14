@@ -318,6 +318,12 @@ export const companyScores = sqliteTable("company_scores", {
   batchDate: text("batch_date").notNull(),
 });
 
+export const signalInputs = sqliteTable("signal_inputs", {
+  batchId: text("batch_id").notNull(),
+  companyId: integer("company_id").notNull().references(() => companies.id),
+  inputs: text("inputs").notNull(), // JSON: the release's scoring inputs for this company
+});
+
 export const signalEvents = sqliteTable("signal_events", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   batchId: text("batch_id").notNull(),

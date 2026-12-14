@@ -6,58 +6,13 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const S = require("../src/core/scoring.js");
-const D = require("../src/core/defaults.js");
 const E = require("../src/core/events.js");
 const R = require("../src/core/release.js");
 const X = require("../webapp/lib/explorer.js");
 const { build } = require("../webapp/build.cjs");
 
 const sha256 = (s) => crypto.createHash("sha256").update(s, "utf8").digest("hex");
-const AS_OF = "2026-12-20T00:00:00.000Z";
-let n = 1;
-const job = (company_id, title, extra = {}) => ({
-  id: n++, company_id, job_key: "id:" + n, external_id: String(n), title, department: null, location: "Tel Aviv, Israel",
-  country: "IL", is_israel: true, source: "greenhouse", apply_url: "https://jobs.example/" + n, posted_at: null, first_seen_at: null, ...extra,
-});
-const company = (id, extra = {}) => ({
-  id, slug: "c" + id, name: "Company " + id, sector: "Cybersecurity", tagline: "Security for cloud infrastructure", status: "Active",
-  hq_city: "Tel Aviv", total_funding_usd: 0, last_round_type: null, last_round_date: null, stage: "Series B",
-  coverage: { state: "covered", source: "greenhouse", last_success_at: AS_OF, last_attempt_at: AS_OF }, ...extra,
-});
-const round = (id, company_id, extra = {}) => ({
-  id, company_id, round_type: "Series B", category: "Series B", announced_date: "2026-10", amount_usd: 40000000,
-  source_url: "https://news.example/" + id, verify_status: "2 sources", verify_sources: [], investors: [{ name: "Fund A", is_lead: true }], ...extra,
-});
-
-/** A varied population: full data, funding only, no job source, confirmed zero, public, consumer tagline, no data. */
-function fixture() {
-  const companies = [
-    company(1),
-    company(2, { coverage: { state: "no_source", source: null, last_success_at: null, last_attempt_at: null } }),
-    company(3, { sector: "E-commerce", tagline: "A marketplace for shoppers and brands" }),
-    company(4, { coverage: { state: "confirmed_zero", source: "lever", last_success_at: AS_OF, last_attempt_at: AS_OF } }),
-    company(5, { status: "Public", sector: "Fintech" }),
-    company(6, { sector: "Other", tagline: "", coverage: { state: "unknown", source: null, last_success_at: null, last_attempt_at: null } }),
-    company(7, { sector: "AI & ML", tagline: "GPU cloud for LLM training" }),
-  ];
-  const rounds = [
-    round(10, 1), round(11, 1, { announced_date: "2024-01", round_type: "Seed", category: "Seed", amount_usd: 5e6 }), round(12, 2),
-    round(13, 3, { round_type: "Seed", category: "Seed", amount_usd: 8e6, announced_date: "2026-11" }), round(14, 4, { announced_date: "2025-03" }),
-    round(15, 5, { round_type: "Growth", category: "Growth", amount_usd: 2e8 }), round(16, 7, { round_type: "Series A", category: "Series A", amount_usd: null }),
-  ];
-  const jobs = [
-    job(1, "Senior Backend Engineer"), job(1, "VP Marketing"), job(1, "Account Executive", { country: "US", is_israel: false, location: "New York" }),
-    job(3, "Growth Marketing Manager"), job(3, "Performance Marketing Lead", { country: "GB", is_israel: false }), job(3, "Data Scientist"),
-    job(5, "Chief People Officer"), job(5, "Recruiter"), job(5, "Software Engineer"),
-    job(7, "ML Engineer"), job(7, "CTO", { source: "web", country: null }), job(7, "DevOps Engineer", { posted_at: "2026-12-15" }),
-  ];
-  const source = { schema_version: 1, generated_at: AS_OF, data_as_of: { jobs_synced_at: "2026-12-19T06:00:00.000Z", funding_updated_at: AS_OF }, archive_available: true,
-    counts: {}, companies, rounds, jobs, hash: "h" };
-  const rules = D.rules();
-  const batch = S.scoreBatch(source, rules, { asOf: AS_OF });
-  return { source, rules, batch };
-}
+const { AS_OF, fixture } = require("./fixture.cjs");
 
 /** The Release tab as the Sheets API returns it (strings), exactly as publishRelease writes it. */
 function releaseValues(over = {}) {
@@ -211,4 +166,31 @@ test("web app safety: only doGet is callable from the browser, read-only scope, 
   assert.ok(!/google\.script\.run/.test(all), "the page makes no server calls");
   assert.ok(!/GEMINI|generativelanguage|UrlFetchApp|\.setValues?\(|appendRow|\.setProperty\(/.test(all), "no model calls, no writes");
   assert.ok(!/[0-9A-Za-z_-]{40,}/.test(fs.readFileSync(path.join(dir, "Code.js"), "utf8")), "no sheet id or key in the code");
+});
+
+test("control panel: posts only to the Atlas origin, starts from validated URL weights", () => {
+  const panel = fs.readFileSync(path.join(__dirname, "../webapp/src/Panel.html"), "utf8");
+  const posts = [...panel.matchAll(/postMessage\(([^)]*)\)/g)].map((m) => m[1]);
+  assert.deepEqual(posts, ["message, CONFIG.atlasOrigin"], "exactly one postMessage, restricted to the Atlas origin");
+  assert.ok(!/postMessage\([^)]*["']\*["']/.test(panel), "never targetOrigin *");
+  assert.ok(!/addEventListener\(\s*["']message["']/.test(panel), "the panel does not accept messages");
+
+  assert.equal(X.originOf("https://israel-startup-atlas.vercel.app/"), "https://israel-startup-atlas.vercel.app");
+  assert.equal(X.originOf("https://Example.com:8443/x?y"), "https://example.com:8443");
+  for (const bad of ["javascript:alert(1)", "", null, "//evil.com", "https://"]) assert.equal(X.originOf(bad), null, String(bad));
+
+  const { rules } = fixture();
+  const pub = X.publishedWeights(rules, "gtm_recruitment");
+  const [first] = Object.keys(pub);
+  const ok = X.panelInit(rules, { score: "gtm_recruitment", w: `${first}:5`, custom: "1", rv: rules.version });
+  assert.deepEqual(ok, { score: "gtm_recruitment", weights: { ...pub, [first]: 5 }, custom: true, available: true, atlasRulesVersion: rules.version });
+  const fallback = (p) => X.panelInit(rules, p);
+  assert.deepEqual(fallback({}).weights, X.publishedWeights(rules, "growth"));
+  assert.equal(fallback({}).available, false);
+  for (const w of [`nope:5`, `${first}:500`, `${first}:5;x`, "<script>", Object.keys(pub).map((k) => `${k}:0`).join(",")]) {
+    const r = fallback({ score: "gtm_recruitment", w, custom: "1" });
+    assert.deepEqual([r.weights, r.custom], [pub, false], w);
+  }
+  assert.equal(fallback({ score: "__proto__" }).score, "growth");
+  assert.equal(fallback({ rv: "<b>" }).atlasRulesVersion, null);
 });
