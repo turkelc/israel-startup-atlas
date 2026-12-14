@@ -1,3 +1,4 @@
+import { ofVisibleCompanies, visibleCompanyIds } from "./visibility";
 import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -42,14 +43,18 @@ export async function getEcosystemOverview() {
   const syncState = await getAutoSyncState();
 
   const allCompanies = (await db.select().from(companies)).filter((c) => !c.hiddenReason);
-  const allRounds = await db
-    .select()
-    .from(fundingRounds)
-    .orderBy(desc(fundingRounds.announcedDate));
-  const allAcquisitions = await db
-    .select()
-    .from(acquisitions)
-    .orderBy(desc(acquisitions.announcedDate));
+  const shownIds = visibleCompanyIds(allCompanies);
+  // Hidden companies are hidden everywhere: their rounds and exits are not listed or counted either.
+  const allRounds = ofVisibleCompanies(
+    await db.select().from(fundingRounds).orderBy(desc(fundingRounds.announcedDate)),
+    (r) => r.companyId,
+    shownIds
+  );
+  const allAcquisitions = ofVisibleCompanies(
+    await db.select().from(acquisitions).orderBy(desc(acquisitions.announcedDate)),
+    (a) => a.targetCompanyId,
+    shownIds
+  );
   const allJobs = visibleJobs(await db.select().from(jobPostings), new Set(allCompanies.map((c) => c.id)));
   const allSignals = await db
     .select()
@@ -107,8 +112,8 @@ export async function getEcosystemOverview() {
 
   // Top investors
   const allInvestors = await db.select().from(investors);
-  const allRoundInvestors = await db.select().from(roundInvestors);
   const roundMap = new Map(allRounds.map((r) => [r.id, r]));
+  const allRoundInvestors = (await db.select().from(roundInvestors)).filter((ri) => roundMap.has(ri.roundId));
 
   const investorStats = allInvestors.map((inv) => {
     const links = allRoundInvestors.filter((ri) => ri.investorId === inv.id);
@@ -489,12 +494,13 @@ export async function queryRounds(filters: {
     rounds = rounds.filter((r) => r.companySector === filters.sector);
   }
 
-  const allAcqs = await db
-    .select()
-    .from(acquisitions)
-    .orderBy(desc(acquisitions.announcedDate));
+  const allAcqs = ofVisibleCompanies(
+    await db.select().from(acquisitions).orderBy(desc(acquisitions.announcedDate)),
+    (a) => a.targetCompanyId,
+    new Set(compMap.keys())
+  );
 
-  const roundTypes = Array.from(new Set(allRounds.map((r) => r.roundType)));
+  const roundTypes = Array.from(new Set(allRounds.filter((r) => compMap.has(r.companyId)).map((r) => r.roundType)));
   const sectors = Array.from(new Set(allCompanies.map((c) => c.sector))).sort();
 
   return {
@@ -514,12 +520,12 @@ export async function queryInvestors(q?: string, type?: string) {
   await ensureSeeded();
 
   const allInvestors = await db.select().from(investors);
-  const allRounds = await db.select().from(fundingRounds);
   const allCompanies = (await db.select().from(companies)).filter((c) => !c.hiddenReason);
-  const allLinks = await db.select().from(roundInvestors);
+  const allRounds = ofVisibleCompanies(await db.select().from(fundingRounds), (r) => r.companyId, visibleCompanyIds(allCompanies));
+  const roundMap = new Map(allRounds.map((r) => [r.id, r]));
+  const allLinks = (await db.select().from(roundInvestors)).filter((l) => roundMap.has(l.roundId));
   const allListed = await db.select().from(investorPortfolio);
 
-  const roundMap = new Map(allRounds.map((r) => [r.id, r]));
   const compMap = new Map(allCompanies.map((c) => [c.id, c]));
 
   let list = allInvestors.map((inv) => {
