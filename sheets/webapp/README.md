@@ -13,6 +13,11 @@ reasons for each score. It is embedded on the Atlas `/signals` page and also wor
 - **Cached.** The prepared data is cached (CacheService, 6 hours) under the release checksum. The small
   manifest is read on every visit, so a new release is served as soon as it is published.
 
+## Latest weekly report (`?view=report`)
+Returns `{ ok, url, date, batch_id }` as JSON from the operations sheet's `LATEST_REPORT` named range, and only a
+Google Slides share link passes (`AtlasExplorer.latestReport`). The Atlas reads it server-side (cached for an
+hour) to link the deck on `/signals`. Needs a new web app deployment version after the push.
+
 ## Control panel on the Atlas (`?view=panel`)
 The Atlas `/signals` page embeds the same web app as a compact, horizontal control panel above the table (stacked
 on phones): score type, weight sliders side by side with a live total, **Apply weights**, **Reset to published**, and the "Built with Google Apps Script" line. It has no

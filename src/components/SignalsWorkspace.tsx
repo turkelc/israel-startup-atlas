@@ -27,10 +27,10 @@ function officialScore(c: SignalCompany, key: ScoreKey): number | null {
  * the table rescores every company in the browser and shows them next to the official scores.
  */
 export function SignalsWorkspace({
-  companies, labels, rules, batch, customAvailable, panelUrl, initialQuery,
+  companies, labels, rules, batch, customAvailable, panelUrl, initialQuery, issueTemplate = null,
 }: {
   companies: SignalCompany[]; labels: Record<string, string>; rules: ScoringRules; batch: Batch; customAvailable: boolean;
-  panelUrl: string | null; initialQuery: { score: string; w: string } | null;
+  panelUrl: string | null; initialQuery: { score: string; w: string } | null; issueTemplate?: string | null;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const inputs = useRef<Record<string, unknown> | null>(null);
@@ -196,7 +196,7 @@ export function SignalsWorkspace({
         )}
         <SignalsExplorer
           companies={companies} labels={labels} rulesVersion={rules.version}
-          category={category} onCategoryChange={setCategory} custom={custom}
+          category={category} onCategoryChange={setCategory} custom={custom} issueTemplate={issueTemplate}
         />
       </div>
     </div>

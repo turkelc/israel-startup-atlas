@@ -6,20 +6,30 @@ import { CompanyLogo } from "@/components/CompanyLogo";
 import { formatDate } from "@/lib/format";
 import { scoringEmbedUrl } from "@/lib/signals-embed";
 import { queryParams } from "@/lib/signals-custom";
+import { getLatestReport } from "@/lib/signals-report";
+import { issueFormTemplate } from "@/lib/issue-form";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Growth Signals for GTM Intelligence" };
 
 export default async function SignalsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const [data, sp] = await Promise.all([getSignalsPage(), searchParams]);
   const panelUrl = scoringEmbedUrl();
+  const [data, sp, report] = await Promise.all([getSignalsPage(), searchParams, getLatestReport(panelUrl)]);
+  const issueTemplate = issueFormTemplate();
   // Shared custom view (?score=…&w=…): format-checked here, checked against the rules in the browser.
   const initialQuery = queryParams(sp.score, sp.w);
 
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-bold text-slate-900">Growth Signals for GTM Intelligence</h1>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h1 className="text-xl font-bold text-slate-900">Growth Signals for GTM Intelligence</h1>
+          {report && (
+            <a href={report.url} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-blue-600 hover:underline">
+              Weekly report, {formatDate(report.date)} ↗
+            </a>
+          )}
+        </div>
         <p className="text-xs text-slate-500 mt-0.5">
           Growth signs of Israeli startups from sourced funding rounds and open jobs. Relevance for a product category is
           inferred, never {"purchase\u00a0intent"}. <Link href="/about#growth-signals" className="text-blue-600 hover:underline">How the scores work</Link>
@@ -41,6 +51,7 @@ export default async function SignalsPage({ searchParams }: { searchParams: Prom
             customAvailable={data.customAvailable}
             panelUrl={panelUrl}
             initialQuery={initialQuery}
+            issueTemplate={issueTemplate}
           />
 
           {data.recentlyFunded.length > 0 && (

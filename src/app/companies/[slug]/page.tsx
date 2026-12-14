@@ -18,6 +18,7 @@ import { CompanyLogo } from "@/components/CompanyLogo";
 import { StatusBadge, UnicornBadge } from "@/components/StatusBadge";
 import { CompanySyncJobsButton } from "@/components/CompanySyncJobsButton";
 import { AutoSyncWatcher } from "@/components/AutoSyncWatcher";
+import { issueFormTemplate, issueFormUrl } from "@/lib/issue-form";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +32,8 @@ export default async function CompanyProfilePage({
   if (!profile) notFound();
 
   const { company, rounds, investors, acquisitions, jobs, signals } = profile;
+  // Shut-down companies are not in the Growth Signals population, so the form handler could not match them.
+  const issueUrl = company.status === "Shut Down" ? null : issueFormUrl(issueFormTemplate(), company.id, company.name);
 
   return (
     <div className="space-y-6">
@@ -116,6 +119,17 @@ export default async function CompanyProfilePage({
                 <Briefcase className="w-3.5 h-3.5" />
                 Careers Page
                 <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+            {issueUrl && (
+              <a
+                href={issueUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] text-slate-500 hover:text-blue-600 hover:underline px-1"
+                title="Tell us what is wrong about this company. Every report is reviewed by hand."
+              >
+                Report an issue
               </a>
             )}
           </div>

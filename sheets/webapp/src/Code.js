@@ -6,7 +6,8 @@
  * This project has exactly one, doGet, and its only scope is spreadsheets.readonly. Everything else ends in "_"
  * (not callable from the browser).
  *
- * Data: only the published release (named ranges RELEASE_MANIFEST and RELEASE_ROWS of the operations sheet), read
+ * Data: only the published release (named ranges RELEASE_MANIFEST and RELEASE_ROWS of the operations sheet) and
+ * the latest weekly report link (named range LATEST_REPORT, for ?view=report), read
  * through the Sheets API and verified like the Atlas importer does (approved, validated, complete, checksum).
  * Drafts, Processed Signals and every other tab are never read. No writes, no Gemini, no secrets in the page.
  *
@@ -19,6 +20,7 @@ var SOURCE_URL_ = "https://github.com/turkelc/israel-startup-atlas/tree/main/she
 
 function doGet(e) {
   var params = (e && e.parameter) || {};
+  if (params.view === "report") return latestReportOutput_();
   var page = params.page === "rules" ? "Rules" : params.view === "panel" ? "Panel" : "Index";
   var t = HtmlService.createTemplateFromFile(page);
   var data = loadPayloadJson_();
@@ -39,6 +41,23 @@ function doGet(e) {
     .addMetaTag("viewport", "width=device-width, initial-scale=1")
     // Apps Script offers only DEFAULT (same origin) or ALLOWALL; ALLOWALL is required to embed it in the Atlas.
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+/**
+ * ?view=report: the latest weekly report deck as JSON ({ ok, url, date, batch_id }), from the LATEST_REPORT named
+ * range only. Read by the Atlas server to link the deck on /signals.
+ */
+function latestReportOutput_() {
+  var id = PropertiesService.getScriptProperties().getProperty("RELEASE_SHEET_ID");
+  var body = { ok: false };
+  if (id) {
+    try {
+      body = AtlasExplorer.latestReport(readRange_(id, "LATEST_REPORT"));
+    } catch (err) {
+      console.error("latestReport: " + err); // e.g. no report yet: the range does not exist
+    }
+  }
+  return ContentService.createTextOutput(JSON.stringify(body)).setMimeType(ContentService.MimeType.JSON);
 }
 
 /** Template helper: <?!= include_("Styles") ?> */
