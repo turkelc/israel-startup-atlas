@@ -14,6 +14,9 @@ var TABS = {
   release: "Release",
   logs: "QA & Run Logs",
   lists: "Lists",
+  formResponses: "Form Responses",
+  reportBaseline: "Report Baseline",
+  reportData: "Report Data",
 };
 
 var DEFAULT_ATLAS_API_BASE = "https://israel-startup-atlas.vercel.app";
@@ -80,4 +83,15 @@ function cellJson_(obj) {
 
 function toast_(msg) {
   try { SpreadsheetApp.getActive().toast(msg, "Growth Signals", 8); } catch (e) { /* no UI in triggers */ }
+}
+
+/**
+ * The only email the project sends: to the owner of the script (the account that runs it), never to anyone
+ * else. Used for the weekly report link and the data issue summaries. Returns false when no address is known.
+ */
+function sendOwnerMail_(subject, body) {
+  var owner = Session.getEffectiveUser().getEmail();
+  if (!owner) { console.warn("owner email unknown: mail skipped"); return false; }
+  MailApp.sendEmail({ to: owner, subject: subject, body: body });
+  return true;
 }

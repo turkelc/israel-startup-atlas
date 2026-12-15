@@ -11,7 +11,7 @@ var LAYOUT = {
     "exec_roles_open", "last_round", "scores_json", "inputs_json", "growth_data"],
   simulatorHeader: ["score_type", "company", "active_score", "draft_score", "delta", "active_rank", "draft_rank", "active_tier", "draft_tier", "tier_changed"],
   briefsHeader: ["batch_id", "company_id", "name", "brief_json", "facts_hash", "prompt_version", "model", "generated_at", "validation", "review_status"],
-  reviewHeader: ["item_id", "created_at", "type", "subject", "reason", "status", "reviewer_note", "ref"],
+  reviewHeader: ["item_id", "created_at", "type", "subject", "reason", "status", "reviewer_note", "ref", "decided_at", "decision", "reply_text"],
   logsHeader: ["time", "run_id", "action", "status", "rows", "duration_ms", "details"],
   classificationHeader: ["Rule id", "Type", "Applies to", "Draft priority", "Draft pattern", "Draft target", "Draft on", "Active priority", "Active pattern", "Active target", "Active on", "Note"],
   productFitHeader: ["Score", "Group", "Label", "Draft signal", "Draft weight", "Active signal", "Active weight", "Rationale"],
@@ -62,13 +62,14 @@ function setupSheet() {
   plainTab_(ss, TABS.processed, LAYOUT.processedHeader, 1);
   plainTab_(ss, TABS.briefs, LAYOUT.briefsHeader, 1);
   setupReviewQueue_(ss);
+  setupFormResponses_(ss);
   setupRelease_(ss);
   plainTab_(ss, TABS.logs, LAYOUT.logsHeader, 1);
   setupOverview_(ss);
   setupFormatting_(ss);
   setupProtection_(ss);
 
-  var order = [TABS.overview, TABS.scoring, TABS.classification, TABS.productFit, TABS.simulator, TABS.processed, TABS.briefs, TABS.review, TABS.release, TABS.logs, TABS.lists];
+  var order = [TABS.overview, TABS.scoring, TABS.classification, TABS.productFit, TABS.simulator, TABS.processed, TABS.briefs, TABS.review, TABS.formResponses, TABS.release, TABS.logs, TABS.lists];
   order.forEach(function (name, i) { ss.setActiveSheet(ss.getSheetByName(name)); ss.moveActiveSheet(i + 1); });
   ss.getSheetByName(TABS.lists).hideSheet();
   var blank = ss.getSheetByName("Sheet1");
@@ -102,7 +103,7 @@ function setupLists_(ss, d) {
     ["Applies to", "title", "department"],
     ["Targets"].concat(d.functions).concat(["C-level", "VP"]),
     ["Scores"].concat(Object.keys(d.groups)),
-    ["Review status", "Pending", "Approved", "Rejected"],
+    ["Review status", "Pending", "Approved", "Rejected", "Resolved – fixed", "Resolved – no change"],
     ["Signals"].concat(AtlasScoring.KNOWN_SIGNALS),
   ];
   cols.forEach(function (c, i) {
@@ -207,6 +208,13 @@ function setupReviewQueue_(ss) {
   sh.getRange(2, 6, 999, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInRange(ss.getRangeByName("LIST_REVIEW_STATUS"), true).setAllowInvalid(false).build());
 }
 
+/** Data issue reports as they arrive, with the screening result. The only place a reporter's email is kept. */
+function setupFormResponses_(ss) {
+  var sh = plainTab_(ss, TABS.formResponses, AtlasIssues.RESPONSES_HEADER, 1);
+  sh.getRange(1, 1).setNote("Written by the data issue form handler. Reporter emails stay in this tab only.");
+  return sh;
+}
+
 function setupRelease_(ss) {
   var sh = getOrCreate_(ss, TABS.release);
   if (sh.getLastRow() === 0) {
@@ -300,7 +308,7 @@ function setupProtection_(ss) {
   lockAll(pf, [pf.getRange("A2:E"), pf.getRange("H2:H")]);
   var rq = ss.getSheetByName(TABS.review);
   lockAll(rq, [rq.getRange("F2:G")]);
-  [TABS.overview, TABS.simulator, TABS.processed, TABS.briefs, TABS.release, TABS.logs, TABS.lists].forEach(function (n) { lockAll(ss.getSheetByName(n), null); });
+  [TABS.overview, TABS.simulator, TABS.processed, TABS.briefs, TABS.formResponses, TABS.release, TABS.logs, TABS.lists].forEach(function (n) { lockAll(ss.getSheetByName(n), null); });
 }
 
 function setOverview_(label, value) {

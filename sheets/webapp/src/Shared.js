@@ -306,8 +306,26 @@ var AtlasExplorer = (function () {
     };
   }
 
+  // ---------------------------------------------------------------------------------------------------------
+  // Latest weekly report (?view=report), read by the Atlas server
+
+  var DECK_URL = /^https:\/\/docs\.google\.com\/presentation\/d\/[A-Za-z0-9_-]{20,100}\/edit\?usp=sharing$/;
+
+  /**
+   * The LATEST_REPORT named range ([["url", …], ["date", …], ["batch_id", …]]) as the public JSON. Only a Google
+   * Slides link, a YYYY-MM-DD date and a batch id pass; anything else gives { ok: false } and no link is shown.
+   */
+  function latestReport(values) {
+    var m = {};
+    (values || []).forEach(function (r) { if (r && cell(r[0])) m[cell(r[0])] = cell(r[1]).trim(); });
+    if (!DECK_URL.test(m.url || "") || !/^\d{4}-\d{2}-\d{2}$/.test(m.date || "") || !/^[A-Za-z0-9_.-]{1,60}$/.test(m.batch_id || "")) {
+      return { ok: false };
+    }
+    return { ok: true, url: m.url, date: m.date, batch_id: m.batch_id };
+  }
+
   return {
-    FORMAT_VERSION: FORMAT_VERSION, NO_FUNDING: NO_FUNDING, originOf: originOf, panelInit: panelInit,
+    FORMAT_VERSION: FORMAT_VERSION, NO_FUNDING: NO_FUNDING, originOf: originOf, panelInit: panelInit, latestReport: latestReport,
     effectiveShares: effectiveShares, weightText: weightText,
     parseRelease: parseRelease, buildPayload: buildPayload, jsonForHtml: jsonForHtml, chunk: chunk,
     publishedWeights: publishedWeights, rulesWithWeights: rulesWithWeights, facets: facets, rank: rank, explain: explain,

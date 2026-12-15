@@ -8,6 +8,7 @@ import { CompanyLogo } from "./CompanyLogo";
 import { FUNDING_STAGE_OPTIONS } from "@/lib/format";
 import type { SignalCompany, ScoreView } from "@/lib/signals-queries";
 import type { CustomResult, ScoreKey, Weights } from "@/lib/signals-custom";
+import { issueFormUrl } from "@/lib/issue-form";
 import { coverageText, coverageWeighted, meetsCoverage, MIN_COVERAGE_OPTIONS, scoreState, type ScoreLike, type ScoreState } from "@/lib/signals-states";
 
 const GTM = ["gtm_digital_advertising", "gtm_cloud_infrastructure", "gtm_recruitment"] as const;
@@ -108,7 +109,8 @@ function Contributions({ view }: { view: ScoreView }) {
   );
 }
 
-export function SignalDetail({ c, labels }: { c: SignalCompany; labels: Record<string, string> }) {
+export function SignalDetail({ c, labels, issueTemplate = null }: { c: SignalCompany; labels: Record<string, string>; issueTemplate?: string | null }) {
+  const issueUrl = issueFormUrl(issueTemplate, c.id, c.name);
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 p-4 bg-slate-50/60">
       <div className="space-y-2">
@@ -141,6 +143,11 @@ export function SignalDetail({ c, labels }: { c: SignalCompany; labels: Record<s
           </div>
           <Contributions view={c.growth} />
         </div>
+        {issueUrl && (
+          <a href={issueUrl} target="_blank" rel="noopener noreferrer" className="inline-block pt-1 text-[11px] text-slate-500 hover:text-blue-600 hover:underline">
+            Something wrong about {c.name}? Report an issue
+          </a>
+        )}
       </div>
 
       <div className="space-y-3">
@@ -184,9 +191,9 @@ export function SignalDetail({ c, labels }: { c: SignalCompany; labels: Record<s
 
 type SortMode = "score" | "coverage_weighted";
 
-export function SignalsExplorer({ companies, labels, rulesVersion, category, onCategoryChange, custom = null, minTierCoverage = 0.75 }: {
+export function SignalsExplorer({ companies, labels, rulesVersion, category, onCategoryChange, custom = null, minTierCoverage = 0.75, issueTemplate = null }: {
   companies: SignalCompany[]; labels: Record<string, string>; rulesVersion: string;
-  category: string; onCategoryChange: (v: string) => void; custom?: CustomView | null; minTierCoverage?: number;
+  category: string; onCategoryChange: (v: string) => void; custom?: CustomView | null; minTierCoverage?: number; issueTemplate?: string | null;
 }) {
   const [tiers, setTiers] = useState<string[]>([]);
   const [sector, setSector] = useState<string[]>([]);
@@ -347,7 +354,7 @@ export function SignalsExplorer({ companies, labels, rulesVersion, category, onC
                     </tr>
                     {open === c.id && (
                       <tr>
-                        <td colSpan={5 + GTM.length} className="p-0"><SignalDetail c={c} labels={labels} /></td>
+                        <td colSpan={5 + GTM.length} className="p-0"><SignalDetail c={c} labels={labels} issueTemplate={issueTemplate} /></td>
                       </tr>
                     )}
                   </Fragment>
