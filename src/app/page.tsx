@@ -15,13 +15,15 @@ import { CompanyLogo } from "@/components/CompanyLogo";
 import { StatusBadge } from "@/components/StatusBadge";
 import { FundingExplorer } from "@/components/FundingExplorer";
 import { AutoSyncWatcher } from "@/components/AutoSyncWatcher";
-import { DigestSubscribe } from "@/components/DigestSubscribe";
+import { DigestSubscribe, DIGEST_LINE } from "@/components/DigestSubscribe";
+import { digestFormUrl } from "@/lib/digest-form";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const data = await getEcosystemOverview();
   const { metrics } = data;
+  const digest = digestFormUrl();
 
   return (
     <div className="space-y-6">
@@ -29,92 +31,94 @@ export default async function HomePage() {
         active={data.syncState.jobsSyncing || data.syncState.newsSyncing}
       />
       {/* Hero Banner */}
-      <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-blue-950 text-white rounded-2xl p-6 sm:p-8 shadow-sm">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="max-w-2xl space-y-2.5">
+      <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-blue-950 text-white rounded-2xl px-5 py-4 sm:px-8 sm:py-5 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 lg:gap-6">
+          <div className="max-w-2xl">
             <p className="text-sm text-slate-300 leading-relaxed">
               Track Israeli startups, funding rounds, post-money valuations,
               active VCs, M&A exits, live ATS job openings, and ecosystem news
               signals in one structured database.
             </p>
           </div>
-          <div className="flex flex-wrap gap-2.5 shrink-0">
-            <Link
-              href="/companies"
-              className="px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition-colors inline-flex items-center gap-1.5"
-            >
-              Explore Directory <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+          <div className="flex flex-col gap-1.5 shrink-0 lg:items-end">
+            <div className="flex flex-wrap gap-2.5">
+              <Link
+                href="/companies"
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition-colors inline-flex items-center gap-1.5"
+              >
+                Explore Directory <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+              <DigestSubscribe variant="hero" />
+            </div>
+            {digest && <p className="text-[11px] text-slate-400">{DIGEST_LINE}</p>}
           </div>
         </div>
       </div>
 
-      <DigestSubscribe variant="banner" />
-
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-sm">
           <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
             <span>Capital Raised in {metrics.overviewYear}</span>
             <DollarSign className="w-4 h-4 text-blue-600" />
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-1.5 tabular-nums">
+          <div className="text-xl font-bold text-slate-900 mt-1 tabular-nums">
             {formatUsd(metrics.totalFundingTrackedUsd, "$0")}
           </div>
-          <div className="text-[11px] text-slate-400 mt-1">
+          <div className="text-[10px] text-slate-400 mt-0.5">
             Across {metrics.totalRounds} funding rounds
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-sm">
           <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
             <span>Tracked Companies</span>
             <Building2 className="w-4 h-4 text-indigo-600" />
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-1.5 tabular-nums">
+          <div className="text-xl font-bold text-slate-900 mt-1 tabular-nums">
             {metrics.totalCompanies}
           </div>
-          <div className="text-[11px] text-slate-400 mt-1">
+          <div className="text-[10px] text-slate-400 mt-0.5">
             {metrics.activeCount} active • {metrics.publicCount} public •{" "}
             {metrics.acquiredCount} acquired
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-sm">
           <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
             <span>$1B+ Unicorns</span>
             <Award className="w-4 h-4 text-violet-600" />
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-1.5 tabular-nums">
+          <div className="text-xl font-bold text-slate-900 mt-1 tabular-nums">
             {metrics.unicornCount}
           </div>
-          <div className="text-[11px] text-slate-400 mt-1">
+          <div className="text-[10px] text-slate-400 mt-0.5">
             Private companies valued at $1B+
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-sm">
           <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
             <span>{metrics.overviewYear} M&amp;A Exit Value</span>
             <TrendingUp className="w-4 h-4 text-amber-600" />
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-1.5 tabular-nums">
+          <div className="text-xl font-bold text-slate-900 mt-1 tabular-nums">
             {formatUsd(metrics.totalExitValueUsd, "$0")}
           </div>
-          <div className="text-[11px] text-slate-400 mt-1">
+          <div className="text-[10px] text-slate-400 mt-0.5">
             {metrics.totalAcquisitions} acquisitions, disclosed value
           </div>
         </div>
 
-        <div className="col-span-2 lg:col-span-1 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <div className="col-span-2 lg:col-span-1 bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-sm">
           <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
             <span>Synced Open Jobs</span>
             <Briefcase className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-1.5 tabular-nums">
+          <div className="text-xl font-bold text-slate-900 mt-1 tabular-nums">
             {metrics.totalJobs}
           </div>
-          <div className="text-[11px] text-slate-400 mt-1">
+          <div className="text-[10px] text-slate-400 mt-0.5">
             <Link href="/jobs" className="text-blue-600 hover:underline">
               {metrics.israelJobsCount} in Israel • Sync ATS →
             </Link>
