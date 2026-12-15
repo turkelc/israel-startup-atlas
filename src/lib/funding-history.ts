@@ -17,6 +17,7 @@ import { geminiSearchJson, hasGemini, searchAvailable, GeminiQuotaError } from "
 import { fetchArticleText } from "./deal-extractor";
 import { ingestEvent, sameRoundKind } from "./ingest";
 import { amountsIn, mentions, newsArticles, NewsUnavailable } from "./round-verify";
+import { separateTotal, TOTAL_IS_NOT_A_ROUND } from "./total-funding";
 import { normalizeName } from "./ingest";
 
 interface ListedRound {
@@ -65,7 +66,8 @@ export async function historyForCompany(companyId: number) {
         c.domain ? ` (website ${c.domain})` : ""
       }${c.tagline ? `, ${c.tagline}` : ""}, from its founding until today.
 Return {"rounds": [{"date": "YYYY-MM-DD or YYYY-MM", "round": "...", "amount_musd": number or null, "valuation_musd": number or null, "lead_investors": [...], "investors": [...], "source_url": "URL of a news article or press release reporting this round"}]}.
-Amounts in millions of USD. Only rounds you found in sources; empty list if none.`
+Amounts in millions of USD. Only rounds you found in sources; empty list if none.
+${TOTAL_IS_NOT_A_ROUND}`
     );
     listed = ans?.rounds ?? [];
   } catch (e) {
@@ -121,6 +123,9 @@ Amounts in millions of USD. Only rounds you found in sources; empty list if none
       continue;
     }
 
+    // The listed amount may be the company's total as the article states it; keep only the round named inside it.
+    const fig = separateTotal({ roundType: r.round || null, amountUsd, reportedTotalUsd: null, notes: null }, text);
+
     const verbatim = (names?: string[]) => (names ?? []).map((n) => n.trim()).filter((n) => n && mentions(text!, n) && n.toLowerCase() !== c.name.toLowerCase());
     const leads = verbatim(r.lead_investors);
     const result = await ingestEvent({
@@ -129,13 +134,14 @@ Amounts in millions of USD. Only rounds you found in sources; empty list if none
       companyWebsite: c.website || null,
       sector: c.sector,
       announcedDate: date,
-      roundType: r.round || null,
-      amountUsd,
+      roundType: fig.roundType,
+      amountUsd: fig.amountUsd,
+      reportedTotalUsd: fig.reportedTotalUsd,
       postMoneyValuationUsd:
         typeof r.valuation_musd === "number" && r.valuation_musd > 0 && /valu/i.test(text) ? Math.round(r.valuation_musd * 1e6) : null,
       leadInvestors: leads,
       otherInvestors: verbatim(r.investors).filter((n) => !leads.includes(n)),
-      notes: null,
+      notes: fig.notes,
       sourceUrl,
     });
     if (result.status === "inserted") added++;

@@ -8,7 +8,8 @@
 | `before.sql` | Read-only: exactly the rows `cleanup.sql` will change. |
 | `cleanup.sql` | The cleanup: Apptor, job titles, career-page postings listed twice. |
 | `check.sql` | Read-only: checks after the cleanup. |
-| `onfire.sql` | **Proposal only. Not part of the cleanup**; run it only once Cem approves it. |
+| `onfire.sql` | Approved by Cem on 15 Dec 2026. Run it after the merge, together with `cleanup.sql`. |
+| `total-suspects.sql` | Read-only: rounds that may be a total stored as a round (the OnFire pattern). Lists only. |
 
 ## Production preview (15 Dec 2026)
 - **Round pairs at most 14 days apart:**
@@ -45,7 +46,7 @@ The source was checked. TechCrunch (27 Oct 2025) writes "coming out of stealth w
 - #728 is deleted.
 - OnFire's total stays $20M, and its last round becomes Series A.
 
-Run it only once Cem approves it.
+Approved on 15 Dec 2026. Run it after the merge, together with `cleanup.sql`, and then run `check.sql`.
 
 ## Apply
 Run these steps in order. The cleanup does not depend on the code, so it can run before or after the merge. Running it **after** the merge is better for steps B and C: until the new code is live, the nightly job sync rewrites a company's postings and brings the old titles and duplicates back. After the merge, the nightly sync stops creating them, so B and C only clean up companies whose sync failed.
@@ -88,7 +89,7 @@ them outside the repository, or delete them once read. `dedupe-preview.txt` is i
   - verify_sources `[]`; created 2026-12-14T05:19:07.144Z; no investors.
   - Its source and figures are kept on #453.
 - **Job postings (step C):** listed by `before.sql` (rows marked `C_delete`). Postings are rebuilt by every nightly sync anyway.
-- **If `onfire.sql` is approved:** funding round #728 (OnFire, "Seed", 20000000, 2025-10). Its source and second source are kept on #964.
+- **`onfire.sql`:** funding round #728 (OnFire, "Seed", 20000000, 2025-10). Its source and second source are kept on #964.
 
 The Growth Signals release that is live now may still list a `funding:966` event. The next published release no longer has it.
 
