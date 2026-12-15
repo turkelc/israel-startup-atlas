@@ -93,6 +93,25 @@ export default function AboutPage() {
             different kinds of evidence, one of them recent. Acquired and public companies keep a growth score but get no tier.
           </li>
           <li>
+            <strong className="text-navy">Score and data coverage.</strong> Every score is shown with its data coverage, the
+            share of its weight that has data (for example &ldquo;94 · 40% data&rdquo;: a high score built on funding alone).
+            Inputs without data are left out and the remaining weights are rescaled, so a score with low coverage rests on
+            fewer facts. The <em>Minimum data coverage</em> filter hides scores below a chosen share, and the
+            {" "}<em>Coverage-weighted</em> sort ranks by score × coverage, so a well-covered 60 can rank above a 94 with 40% data.
+            Neither changes the official scores.
+          </li>
+          <li>
+            <strong className="text-navy">Why a product score has no tier.</strong> &ldquo;n/a&rdquo;: not enough data for a score
+            (60% of the weight needs data; the tooltip names the missing inputs). &ldquo;no tier&rdquo;: the score is below the Tier 3
+            threshold. &ldquo;no tier – needs 75% data&rdquo;: the score exists, but a tier needs at least 75% of the weight with
+            data. &ldquo;not eligible&rdquo;: public or acquired. The same states apply to scores calculated with custom weights.
+          </li>
+          <li>
+            <strong className="text-navy">Custom weights are relative.</strong> In the scoring panel each slider shows its raw
+            value and its effective share after scaling (for example &ldquo;88 → 32%&rdquo;): only the proportions between the
+            weights matter, not their total.
+          </li>
+          <li>
             <strong className="text-navy">Jobs read from a career page</strong> instead of an applicant tracking system count at
             half weight and are left out of the country breakdown, because those pages are less complete.
           </li>
