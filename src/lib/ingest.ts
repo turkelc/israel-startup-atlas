@@ -8,7 +8,9 @@
  * from events by recomputeCompany(), so a figure is never detached from its source.
  */
 export { investorKey, investorDisplayName, INVESTOR_DISPLAY_NAMES, classifyInvestor, aliasKey } from "./investor-key";
+import { isRoundupSource, promoteAnnouncement } from "./roundup";
 import { normalizeRoundType, normRoundType, sameRoundKind, withReportedAs } from "./round-type";
+import { combinedStages, roundLabel as reportLabel, sameRound } from "./round-dedupe";
 export { normalizeRoundType, normRoundType, sameRoundKind } from "./round-type";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -160,15 +162,17 @@ async function resolveInvestor(name: string, sector: string) {
 
 /* ---------- dedupe helpers ---------- */
 
-const month = (d: string) => d.slice(0, 7);
-function monthsApart(a: string, b: string) {
-  const [ya, ma] = a.split("-").map(Number);
-  const [yb, mb] = b.split("-").map(Number);
-  return Math.abs((ya * 12 + ma) - (yb * 12 + mb));
+function safeSources(json: string | null): string[] {
+  try {
+    const v = JSON.parse(json ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
 }
-function sameAmount(a?: number | null, b?: number | null) {
-  if (!a || !b) return false;
-  return Math.abs(a - b) / Math.max(a, b) <= 0.05;
+function addNote(notes: string | null, note: string | null): string | null {
+  if (!note) return notes;
+  return notes ? (notes.includes(note) ? notes : `${notes} · ${note}`) : note;
 }
 
 /* ---------- ingest ---------- */
@@ -179,6 +183,12 @@ export async function ingestEvent(e: DealEvent): Promise<IngestResult> {
   if (!e.sourceUrl) return { status: "skipped", reason: "no source URL" };
   if (!/^\d{4}-\d{2}/.test(e.announcedDate || "")) return { status: "skipped", reason: "no date" };
   return e.kind === "acquisition" || e.kind === "ipo" ? ingestExit(e) : ingestRound(e);
+}
+
+/** How many different companies have a round with this source (a roundup covers many). */
+async function companiesCiting(url: string): Promise<number> {
+  const rows = await db.select({ c: fundingRounds.companyId }).from(fundingRounds).where(eq(fundingRounds.sourceUrl, url));
+  return new Set(rows.map((r) => r.c)).size;
 }
 
 async function ingestRound(e: DealEvent): Promise<IngestResult> {
@@ -192,27 +202,35 @@ async function ingestRound(e: DealEvent): Promise<IngestResult> {
     hiddenReason: e.newCompanyHiddenReason ?? null,
   });
 
-  // Same round reported by several outlets: same amount, or same month with no amount.
+  // Same round reported by several outlets (or a part of a combined round reported on its own): see round-dedupe.ts.
   const existing = await db.select().from(fundingRounds).where(eq(fundingRounds.companyId, company.id));
-  const dup = existing.find(
-    (r) =>
-      monthsApart(r.announcedDate, e.announcedDate) <= 1 &&
-      (sameAmount(r.amountUsd, e.amountUsd) || (!r.amountUsd || !e.amountUsd ? month(r.announcedDate) === month(e.announcedDate) : false))
-  );
+  const incoming = { roundType: e.roundType ?? null, announcedDate: e.announcedDate, amountUsd: e.amountUsd ?? null };
+  const dup = existing.find((r) => sameRound(r, incoming));
 
   let roundId: number;
   let status: "inserted" | "merged";
   if (dup) {
-    // Merge: fill missing fields, never overwrite a sourced value.
+    // Merge: fill missing fields, never overwrite a sourced value. The article becomes one more source of the round.
+    // When the incoming report is the combined round that the stored one is part of, the round takes its type and
+    // total; the stored figures stay in the notes.
+    const wholeIncoming = !!combinedStages(e.roundType) && !combinedStages(dup.roundType);
+    const sources = safeSources(dup.verifySources);
+    if (e.sourceUrl && e.sourceUrl !== dup.sourceUrl && !sources.includes(e.sourceUrl)) sources.push(e.sourceUrl);
+    // A roundup (list article) is not the round's main source once an announcement article reports it: see roundup.ts.
+    const mainIsRoundup = !!dup.sourceUrl && isRoundupSource(dup.sourceUrl, await companiesCiting(dup.sourceUrl));
+    const primary = promoteAnnouncement(dup.sourceUrl ?? e.sourceUrl, sources, (u) => (u === dup.sourceUrl ? mainIsRoundup : isRoundupSource(u)));
+    const differs = reportLabel(dup) !== reportLabel(incoming);
+    const note = differs ? `Also reported as ${reportLabel(wholeIncoming ? dup : incoming)} (${wholeIncoming ? dup.sourceUrl ?? "" : e.sourceUrl})` : null;
     await db
       .update(fundingRounds)
       .set({
-        amountUsd: dup.amountUsd ?? e.amountUsd ?? null,
+        amountUsd: wholeIncoming ? e.amountUsd ?? dup.amountUsd ?? null : dup.amountUsd ?? e.amountUsd ?? null,
         postMoneyValuationUsd: dup.postMoneyValuationUsd ?? e.postMoneyValuationUsd ?? null,
         reportedTotalUsd: dup.reportedTotalUsd ?? e.reportedTotalUsd ?? null,
-        roundType: dup.roundType === "Undisclosed" && e.roundType ? normRoundType(e.roundType) : dup.roundType,
-        sourceUrl: dup.sourceUrl ?? e.sourceUrl,
-        notes: dup.notes ?? e.notes ?? null,
+        roundType: wholeIncoming || (dup.roundType === "Undisclosed" && e.roundType) ? normRoundType(e.roundType) : dup.roundType,
+        sourceUrl: primary.sourceUrl,
+        verifySources: JSON.stringify(primary.others),
+        notes: addNote(dup.notes ?? e.notes ?? null, note),
       })
       .where(eq(fundingRounds.id, dup.id));
     roundId = dup.id;

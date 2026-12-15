@@ -19,6 +19,7 @@ import { StatusBadge, UnicornBadge } from "@/components/StatusBadge";
 import { CompanySyncJobsButton } from "@/components/CompanySyncJobsButton";
 import { AutoSyncWatcher } from "@/components/AutoSyncWatcher";
 import { issueFormTemplate, issueFormUrl } from "@/lib/issue-form";
+import { roundupLabel } from "@/lib/roundup";
 
 export const dynamic = "force-dynamic";
 
@@ -249,7 +250,7 @@ export default async function CompanyProfilePage({
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 text-[11px] text-amber-800 hover:underline mt-0.5"
                   >
-                    Source <ExternalLink className="w-3 h-3" />
+                    {roundupLabel(a.sourceUrl) ?? "Source"} <ExternalLink className="w-3 h-3" />
                   </a>
                 )}
               </div>
@@ -334,7 +335,7 @@ export default async function CompanyProfilePage({
                                 className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline"
                                 title={u}
                               >
-                                {k === 0 ? "Source" : new URL(u).hostname.replace(/^www\./, "")} <ExternalLink className="w-3 h-3" />
+                                {roundupLabel(u) ?? (k === 0 ? "Source" : new URL(u).hostname.replace(/^www\./, ""))} <ExternalLink className="w-3 h-3" />
                               </a>
                             ))}
                           {r.verifyStatus && (

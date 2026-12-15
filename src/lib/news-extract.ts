@@ -8,6 +8,7 @@
  * keyword classifier's guesses.
  */
 import { eq, isNull } from "drizzle-orm";
+import { separateTotal, TOTAL_IS_NOT_A_ROUND } from "./total-funding";
 import { db } from "@/db";
 import { newsSignals, companies, syncLogs } from "@/db/schema";
 import { geminiJson, hasGemini } from "./gemini";
@@ -70,6 +71,7 @@ Set is_deal=false (or omit) for: fund launches by VCs, grants, government progra
 "acquirer": for an acquisition, the buyer. For an IPO, the exchange and ticker as "EXCHANGE: TICKER" (e.g. "NASDAQ: XYZ", "TASE: ABC"); use only the exchange if the ticker is not stated. "amount_musd" for an IPO is the money raised in the offering; "valuation_musd" is the company's market value at the IPO price.
 Amounts, valuations and totals are in millions of USD as numbers (1.2 billion -> 1200); null if the headline does not state them. Do not guess.
 "round": Pre-Seed, Seed, Series A..H, Growth, Extension, or null. Put lead investors in lead_investors and the rest in investors.
+${TOTAL_IS_NOT_A_ROUND} Put the total in total_raised_musd. If the text states only a total and names no round, set amount_musd and round to null and put the total in total_raised_musd.
 "description": what the company does, under 12 words. "i" is the headline index "sector": HR and commerce software count as "SaaS & Productivity"; use "Other" only when no sector fits.
 
 Headlines:
@@ -108,16 +110,22 @@ export async function extractPendingSignals(limit = 60) {
       const d = byIndex.get(k);
       let matched: number | null = s.matchedCompanyId;
       if (d) {
+        // A total stored as the round's amount is replaced by the round the same text names inside it.
+        const fig = separateTotal(
+          { roundType: d.round ?? null, amountUsd: M(d.amount_musd), reportedTotalUsd: M(d.total_raised_musd), notes: null },
+          `${s.title} ${s.summary ?? ""}`
+        );
         const ev: DealEvent = {
           kind: d.kind,
           companyName: d.company,
           tagline: d.description ?? null,
           sector: d.sector ?? null,
           announcedDate: s.publishedAt.slice(0, 10),
-          roundType: d.round ?? null,
-          amountUsd: M(d.amount_musd),
+          roundType: d.kind === "funding" ? fig.roundType : d.round ?? null,
+          amountUsd: d.kind === "funding" ? fig.amountUsd : M(d.amount_musd),
           postMoneyValuationUsd: M(d.valuation_musd),
-          reportedTotalUsd: M(d.total_raised_musd),
+          reportedTotalUsd: d.kind === "funding" ? fig.reportedTotalUsd : M(d.total_raised_musd),
+          notes: d.kind === "funding" ? fig.notes : null,
           leadInvestors: d.lead_investors ?? [],
           otherInvestors: (d.investors ?? []).filter((n) => !(d.lead_investors ?? []).includes(n)),
           acquirerName: d.acquirer ?? null,

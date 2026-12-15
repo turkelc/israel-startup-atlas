@@ -198,11 +198,52 @@ function runQaChecks_(src, rules, batchId) {
   });
   check("tiers consistent with thresholds", badTier.length === 0, badTier.slice(0, 5).join("; "));
 
+  // Duplicates in the source data: each suspect goes to the Review Queue; "Approved" there means "not a duplicate".
+  var suspects = AtlasDedupe.roundSuspects(src.rounds).concat(AtlasDedupe.jobSuspects(src.jobs));
+  var open = queueDuplicateSuspects_(suspects, src);
+  check("no suspected duplicate rounds or postings", open.length === 0,
+    open.length ? open.length + " in the Review Queue: " + open.slice(0, 5).map(function (x) { return x.item_id; }).join("; ") : "");
+
   var failed = checks.filter(function (c) { return !c.ok; }).map(function (c) { return c.name + (c.detail ? " (" + c.detail + ")" : ""); });
   var summary = (failed.length ? "FAILED " : "PASSED ") + (checks.length - failed.length) + "/" + checks.length + " checks, " + nowIso_();
   setOverview_("Last QA result", summary);
   log_("qa_checks", failed.length ? "failed" : "ok", checks.length, 0, checks.map(function (c) { return (c.ok ? "✓ " : "✗ ") + c.name + (c.detail ? " (" + c.detail + ")" : ""); }).join(" | "));
   return { ok: failed.length === 0, failed: failed, checks: checks };
+}
+
+/**
+ * Adds each new duplicate suspect to the Review Queue as Pending and returns the suspects not yet marked
+ * "Approved" (= reviewed, not a duplicate). Rejected or Pending ones keep the QA failing until the data is fixed.
+ */
+function queueDuplicateSuspects_(suspects, src) {
+  if (!suspects.length) return [];
+  var rq = sheet_(TABS.review);
+  var H = LAYOUT.reviewHeader;
+  var n = Math.max(0, rq.getLastRow() - 1);
+  var status = {};
+  (n ? rq.getRange(2, 1, n, H.length).getValues() : []).forEach(function (r) { status[String(r[0])] = String(r[H.indexOf("status")]); });
+  var names = {};
+  src.companies.forEach(function (c) { names[c.id] = c.name; });
+  var describe = function (x) {
+    return x.round_type !== undefined
+      ? "#" + x.id + " " + x.round_type + " " + AtlasReport.usd(x.amount_usd) + " " + x.announced_date + (x.source_url ? " " + x.source_url : "")
+      : "#" + x.id + " " + x.title + " (" + x.location + ", " + x.source + ") " + x.apply_url;
+  };
+  var now = nowIso_();
+  var rows = suspects.filter(function (x) { return !status[x.item_id]; }).map(function (x) {
+    var type = x.item_id.indexOf("duplicate_round:") === 0 ? "duplicate_round" : "duplicate_job";
+    var row = H.map(function () { return ""; });
+    row[H.indexOf("item_id")] = x.item_id;
+    row[H.indexOf("created_at")] = now;
+    row[H.indexOf("type")] = type;
+    row[H.indexOf("subject")] = (names[x.company_id] || "company " + x.company_id) + ": possible duplicate";
+    row[H.indexOf("reason")] = x.reason + ". " + describe(x.a) + " | " + describe(x.b) + ". Approve if they are different; otherwise fix the data in the Atlas.";
+    row[H.indexOf("status")] = "Pending";
+    row[H.indexOf("ref")] = JSON.stringify({ a: x.a.id, b: x.b.id });
+    return row.map(asText_);
+  });
+  if (rows.length) rq.getRange(rq.getLastRow() + 1, 1, rows.length, H.length).setValues(rows);
+  return suspects.filter(function (x) { return status[x.item_id] !== "Approved"; });
 }
 
 function openReviewQueue() {
