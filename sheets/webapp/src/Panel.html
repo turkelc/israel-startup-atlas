@@ -13,6 +13,9 @@
       .weights-row .weight-head { min-height: 32px; align-items: flex-start; }
       .weights-row .weight-head span:first-child { font-size: 11.5px; line-height: 1.3; }
       .weights-row input[type="range"] { width: 100%; margin: 4px 0 0; }
+      .weights-row .weight-head { gap: 6px; }
+      .weights-row .weight-head span:first-child { flex: 1 1 auto; min-width: 0; }
+      .weights-row .val { flex: none; white-space: nowrap; }
       .total { margin-top: 8px; justify-content: flex-start; gap: 6px; }
       .actions { display: grid; gap: 6px; }
       .actions .btn { padding: 8px 10px; text-align: center; }
@@ -45,7 +48,7 @@
           <div>
             <span class="label">Weights</span>
             <div class="weights-row" id="weights"></div>
-            <div class="total"><span>Total <b id="total">0</b> <span id="total-note"></span></span></div>
+            <div class="total" title="Each weight counts in proportion to the total; the arrow shows its effective share."><span>Relative weights, total <b id="total">0</b> <span id="total-note"></span></span></div>
           </div>
           <div class="actions">
             <button class="btn primary" id="apply" type="button">Apply weights</button>
@@ -148,15 +151,16 @@
           if (!id) return;
           state.weights[state.type][id] = Number(e.target.value);
           var v = $("v-" + id);
-          v.textContent = e.target.value;
           v.className = "val" + (Number(e.target.value) !== published()[id] ? " changed" : "");
           update();
           status("");
         });
         function update() {
           var t = total();
+          var w = state.weights[state.type], shares = X.effectiveShares(w);
+          Object.keys(w).forEach(function (id) { var v = $("v-" + id); if (v) v.textContent = X.weightText(w[id], shares[id]); });
           $("total").textContent = t;
-          $("total-note").textContent = t === 100 ? "" : t === 0 ? "(set at least one weight)" : "(scaled to 100)";
+          $("total-note").textContent = t === 0 ? "(set at least one weight)" : "";
           $("apply").disabled = !enabled || t === 0;
           $("reset").disabled = !enabled;
         }
