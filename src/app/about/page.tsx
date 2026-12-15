@@ -126,7 +126,7 @@ export default function AboutPage() {
           </li>
           <li>
             <strong className="text-navy">Weekly digest by email.</strong> The Israel Startup Digest lists the week&rsquo;s funding
-            rounds, new startups, exits and hiring growth, each with its source. You can subscribe on the Growth Signals page.
+            rounds, new startups, exits and hiring growth, each with its source. You can subscribe from the home page, the funding rounds page or the link in the footer.
             We first send one email to confirm the address, and nothing else until you confirm. The digest goes out on Mondays,
             only in weeks with new funding rounds or exits. Your address is kept in one private list, used only for this email, never
             shared or added to the atlas data, and every digest has an unsubscribe link. When you unsubscribe, the address is

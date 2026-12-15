@@ -135,8 +135,15 @@ var AtlasDigest = (function () {
 
   function isHttp(u) { return typeof u === "string" && /^https?:\/\/[^\s"'<>]+$/.test(u); }
   function isDay(d) { return /^\d{4}-\d{2}(-\d{2})?$/.test(str(d)); }
+  /** A logo the email and the deck can show: an http(s) PNG, JPEG or GIF file (the Atlas sends only those). */
+  function logoUrl(u) {
+    var t = str(u);
+    return isHttp(t) && /\.(png|jpe?g|gif)(\?[^#]*)?$/i.test(t.replace(/#.*$/, "")) ? t : null;
+  }
+  /** The company: name, Atlas page, its one-sentence summary from the Atlas (empty if none) and its logo. */
   function companyRef(c) {
-    return c && typeof c.name === "string" && c.name.trim() && /^\/companies\/[a-z0-9][a-z0-9-]*$/.test(str(c.path)) ? { name: c.name.trim(), path: c.path } : null;
+    if (!(c && typeof c.name === "string" && c.name.trim() && /^\/companies\/[a-z0-9][a-z0-9-]*$/.test(str(c.path)))) return null;
+    return { name: c.name.trim(), path: c.path, tagline: str(c.tagline).slice(0, 200), logo_url: logoUrl(c.logo_url) };
   }
   function amount(n) { return typeof n === "number" && isFinite(n) && n > 0 ? n : null; }
 
@@ -169,7 +176,13 @@ var AtlasDigest = (function () {
       var a = Number(h.open_before), b = Number(h.open_now);
       return c && isFinite(a) && isFinite(b) && b > a ? { company: c, open_before: a, open_now: b, growth: b - a } : null;
     }).filter(Boolean);
-    return { window: { from: str(d.window.from), to: str(d.window.to) }, rounds: rounds, new_companies: news, exits: exits, hiring: hiring };
+    // Postings first seen in the week (for the report's new executive roles); absent from an older Atlas: none.
+    var jobs = (Array.isArray(d.new_jobs) ? d.new_jobs : []).map(function (j) {
+      var c = companyRef(j.company);
+      return c && isHttp(j.url) && str(j.title) ? { company: c, title: str(j.title), department: str(j.department), location: str(j.location), url: j.url } : null;
+    }).filter(Boolean);
+    return { window: { from: str(d.window.from), to: str(d.window.to) }, rounds: rounds, new_companies: news, exits: exits, hiring: hiring,
+      new_jobs: jobs, new_jobs_available: d.new_jobs_available === true };
   }
 
   /** How many to send now, keeping a reserve of the daily quota for alerts to the owner. */
@@ -202,6 +215,13 @@ var AtlasDigest = (function () {
       '<div style="font-size:11px;color:#64748b;padding:12px 4px">' + footerHtml + "</div></div>";
   }
   function link(url, text) { return url ? '<a href="' + esc(url) + '" style="color:#2563EB">' + esc(text) + "</a>" : esc(text); }
+  /** The company's logo (an http(s) PNG, JPEG or GIF from the Atlas) or a badge with its initials. */
+  function logoHtml(i) {
+    if (i.logo && isHttp(i.logo)) {
+      return '<img src="' + esc(i.logo) + '" alt="" width="32" height="32" style="display:block;width:32px;height:32px;object-fit:contain;border-radius:6px;background:#fff;border:1px solid #e2e8f0">';
+    }
+    return '<div style="width:32px;height:32px;line-height:32px;border-radius:16px;background:#0B1F44;color:#fff;font-size:12px;font-weight:bold;text-align:center">' + esc(i.initials) + "</div>";
+  }
 
   /** The confirmation request (the only email an unconfirmed address ever gets). */
   function confirmEmail(confirmUrl, atlasBase) {
@@ -267,14 +287,19 @@ var AtlasDigest = (function () {
     var N = LIMITS.roundItems, M = LIMITS.sectionItems;
     function more(list, n) { return list.length - Math.min(n, list.length); }
 
+    // Every item: the company's logo (or its initials), the headline, its one-sentence summary from the Atlas (left
+    // out when the Atlas has none), the details and the source.
+    var item = function (c, head, detail, source) {
+      return { url: page(c), head: head, summary: c.tagline || "", detail: detail, source: source, logo: c.logo_url || null, initials: R.initials(c.name) };
+    };
     if (weekly.rounds.length) sections.push({ title: "Funding rounds this week", more: more(weekly.rounds, N),
-      items: weekly.rounds.slice(0, N).map(function (r) { var t = roundText(R, r); return { url: page(r.company), head: t.head, detail: t.detail, source: r.source_url }; }) });
+      items: weekly.rounds.slice(0, N).map(function (r) { var t = roundText(R, r); return item(r.company, t.head, t.detail, r.source_url); }) });
     if (weekly.new_companies.length) sections.push({ title: "New on the Atlas", more: more(weekly.new_companies, M),
-      items: weekly.new_companies.slice(0, M).map(function (n) { return { url: page(n.company), head: n.company.name, detail: [n.sector, n.tagline].filter(Boolean).join(" · "), source: n.source_url }; }) });
+      items: weekly.new_companies.slice(0, M).map(function (n) { return item(n.company, n.company.name, n.sector, n.source_url); }) });
     if (weekly.exits.length) sections.push({ title: "Exits", more: more(weekly.exits, M),
-      items: weekly.exits.slice(0, M).map(function (e) { var t = exitText(R, e); return { url: page(e.company), head: t.head, detail: t.detail, source: e.source_url }; }) });
-    if (weekly.hiring.length) sections.push({ title: "Biggest growth in open jobs", note: "Over the last 7 days, for companies whose jobs come from an applicant tracking system.", more: 0,
-      items: weekly.hiring.slice(0, M).map(function (h) { return { url: page(h.company), head: h.company.name + ": " + h.open_before + " → " + h.open_now + " open jobs (+" + h.growth + ")", detail: "", source: null }; }) });
+      items: weekly.exits.slice(0, M).map(function (e) { var t = exitText(R, e); return item(e.company, t.head, t.detail, e.source_url); }) });
+    if (weekly.hiring.length) sections.push({ title: "Biggest growth in open jobs", more: 0,
+      items: weekly.hiring.slice(0, M).map(function (h) { return item(h.company, h.company.name + ": " + h.open_before + " → " + h.open_now + " open jobs (+" + h.growth + ")", "", null); }) });
 
     var inferred = [];
     (gtm || []).forEach(function (g) {
@@ -288,12 +313,13 @@ var AtlasDigest = (function () {
     var intro = "Funding rounds, new startups, exits and hiring from the Israel Startup Atlas. Every item links to its source.";
     var html = sections.map(function (s) {
       return '<h3 style="font-size:15px;margin:20px 0 6px">' + esc(s.title) + "</h3>" +
-        (s.note ? '<div style="font-size:12px;color:#64748b;margin-bottom:4px">' + esc(s.note) + "</div>" : "") +
-        '<ul style="padding-left:18px;margin:0">' + s.items.map(function (i) {
-          var src = i.source ? " · " + link(i.source, "source") : "";
-          return '<li style="margin:5px 0">' + link(i.url, i.head) +
-            (i.detail ? '<div style="font-size:12px;color:#475569">' + esc(i.detail) + src + "</div>" : src) + "</li>";
-        }).join("") + "</ul>" + (s.more > 0 ? '<div style="font-size:12px;color:#64748b">+' + s.more + " more on the Atlas</div>" : "");
+        '<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">' + s.items.map(function (i) {
+          var src = i.source ? (i.detail ? " · " : "") + link(i.source, "source") : "";
+          return '<tr><td style="width:44px;vertical-align:top;padding:7px 10px 7px 0">' + logoHtml(i) + "</td>" +
+            '<td style="vertical-align:top;padding:7px 0">' + link(i.url, i.head) +
+            (i.summary ? '<div style="font-size:12px;color:#0f172a">' + esc(i.summary) + "</div>" : "") +
+            (i.detail || src ? '<div style="font-size:12px;color:#475569">' + esc(i.detail) + src + "</div>" : "") + "</td></tr>";
+        }).join("") + "</table>" + (s.more > 0 ? '<div style="font-size:12px;color:#64748b">+' + s.more + " more on the Atlas</div>" : "");
     }).join("");
     if (inferred.length) {
       html += '<div style="margin-top:22px;padding:10px 12px;background:#F8FAFC;border-radius:6px"><div style="font-size:13px;font-weight:bold">GTM signals: companies that entered Tier 1–2 ' +
@@ -308,9 +334,9 @@ var AtlasDigest = (function () {
     var text = [subject, "", intro];
     sections.forEach(function (s) {
       text.push("", s.title.toUpperCase());
-      if (s.note) text.push(s.note);
       s.items.forEach(function (i) {
         text.push("- " + i.head + (i.detail ? ", " + i.detail : ""));
+        if (i.summary) text.push("  " + i.summary);
         text.push("  " + i.url + (i.source ? "  (source: " + i.source + ")" : ""));
       });
       if (s.more > 0) text.push("  +" + s.more + " more on the Atlas");

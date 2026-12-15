@@ -10,25 +10,31 @@
  *   exits          the same rule (acquisitions.created_at; exits added before it existed are never listed)
  *   new_companies  companies added in the week (companies.created_at), each with the source that brought it
  *   hiring         largest growth in open jobs over the week, only where job data is reliable
+ *   new_jobs       postings first seen in the week and still open, only where job data is reliable (the operations
+ *                  sheet classifies them with its published rules to find the week's new executive roles)
  *   send           true when the week has at least one round or exit; otherwise no digest goes out
- * A record without an http(s) source link is left out.
+ * A record without an http(s) source link is left out. Each company carries a one-sentence summary from its own Atlas
+ * text (empty when there is none: never written here) and a logo link only when it is a PNG, JPEG or GIF file.
  */
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { acquisitions, companies, fundingRounds, investorPortfolio, investors, jobHistory, jobSyncRuns, jobSyncStatus, roundInvestors } from "@/db/schema";
 import { isPlaceholderCompanyName } from "./company-guards";
+import { isFallbackLogo } from "./logo";
 
 export const DIGEST_SCHEMA_VERSION = 1;
 export const DIGEST_RULES = {
   windowDays: 7,
   announcedWithinDays: 30,
   hiring: { minGrowth: 3, maxItems: 8, freshDays: 3, archiveDays: 8 },
+  newJobs: { maxItems: 3000 },
+  summaryMaxChars: 160,
 };
 const DAY = 86_400_000;
 
 type Company = typeof companies.$inferSelect;
 
-export interface DigestCompanyRef { name: string; slug: string; path: string }
+export interface DigestCompanyRef { name: string; slug: string; path: string; tagline: string; logo_url: string | null }
 export interface WeeklyDigest {
   schema_version: number;
   generated_at: string;
@@ -45,6 +51,9 @@ export interface WeeklyDigest {
   }[];
   hiring: { company: DigestCompanyRef; open_before: number; open_now: number; growth: number; job_source: string }[];
   hiring_available: boolean;
+  new_jobs: { company: DigestCompanyRef; title: string; department: string; location: string; url: string; first_seen_at: string }[];
+  /** False when no company's job archive is at least 8 days old (every job would look new): no "new roles" section. */
+  new_jobs_available: boolean;
   send: boolean;
 }
 
@@ -104,7 +113,42 @@ export function hiringEligible(
   return !!firstRunAt && Date.parse(firstRunAt) <= Date.parse(w.to) - DIGEST_RULES.hiring.archiveDays * DAY;
 }
 
-const ref = (c: Company): DigestCompanyRef => ({ name: c.name, slug: c.slug, path: `/companies/${c.slug}` });
+/**
+ * The company's own Atlas text as one sentence: the tagline, else the description. A text that only repeats the
+ * sector ("Cybersecurity") says nothing and is left out. Nothing is written when there is no text.
+ */
+const ABBREVIATION = /^(inc|ltd|co|corp|dr|mr|mrs|ms|st|vs|no|jr|sr|e\.g|i\.e|u\.s|u\.k|[a-z])$/i;
+
+export function oneSentence(tagline: string | null | undefined, description: string | null | undefined, sector?: string | null): string {
+  for (const raw of [tagline, description]) {
+    const t = (raw ?? "").replace(/\s+/g, " ").trim();
+    if (!t || t.length < 3 || (sector && t.toLowerCase() === sector.trim().toLowerCase())) continue;
+    let first = t;
+    for (const m of t.matchAll(/[.!?](?=\s+[A-Z0-9"“]|$)/g)) {
+      const before = t.slice(0, m.index).split(/\s+/).pop() ?? "";
+      if (m[0] === "." && ABBREVIATION.test(before)) continue; // "Inc. 5000", "U.S. banks"
+      first = t.slice(0, (m.index ?? 0) + 1);
+      break;
+    }
+    if (first.length > DIGEST_RULES.summaryMaxChars) first = first.slice(0, DIGEST_RULES.summaryMaxChars - 1).replace(/\s+\S*$/, "") + "…";
+    return first;
+  }
+  return "";
+}
+
+/** A logo link an email client and Google Slides can show: http(s), a PNG, JPEG or GIF file, not the favicon fallback. */
+export function digestLogo(url: string | null | undefined): string | null {
+  if (!isHttpUrl(url) || isFallbackLogo(url.trim())) return null;
+  try {
+    return /\.(png|jpe?g|gif)$/i.test(new URL(url.trim()).pathname) ? url.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+const ref = (c: Company): DigestCompanyRef => ({
+  name: c.name, slug: c.slug, path: `/companies/${c.slug}`, tagline: oneSentence(c.tagline, c.description, c.sector), logo_url: digestLogo(c.logoUrl),
+});
 
 export async function buildWeeklyDigest(now = new Date()): Promise<WeeklyDigest> {
   const w = digestWindow(now);
@@ -163,6 +207,8 @@ export async function buildWeeklyDigest(now = new Date()): Promise<WeeklyDigest>
   // Hiring growth (the job archive tables exist only after the job-archive migration)
   let hiring: WeeklyDigest["hiring"] = [];
   let hiringAvailable = true;
+  let newJobs: WeeklyDigest["new_jobs"] = [];
+  let newJobsAvailable = false;
   try {
     const status = new Map((await db.select().from(jobSyncStatus)).map((s) => [s.companyId, s]));
     const firstRun = new Map<number, string>();
@@ -182,8 +228,21 @@ export async function buildWeeklyDigest(now = new Date()): Promise<WeeklyDigest>
       .filter((h) => h.growth >= DIGEST_RULES.hiring.minGrowth)
       .sort((a, b) => b.growth - a.growth || b.open_now - a.open_now || a.company.name.localeCompare(b.company.name))
       .slice(0, DIGEST_RULES.hiring.maxItems);
+
+    // Postings first seen in the week and still open at its end, from the company's current job source.
+    newJobsAvailable = eligible.length > 0;
+    newJobs = rows
+      .filter((r) => r.source === status.get(r.companyId)!.source && inWindow(r.firstSeenAt, w) && (!r.closedAt || Date.parse(r.closedAt) > Date.parse(w.to)) && isHttpUrl(r.applyUrl))
+      .sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt) || a.id - b.id)
+      .slice(0, DIGEST_RULES.newJobs.maxItems)
+      .map((r) => ({
+        company: ref(byId.get(r.companyId)!), title: r.title.replace(/\s+/g, " ").trim(), department: (r.department ?? "").trim(),
+        location: r.location, url: r.applyUrl.trim(), first_seen_at: r.firstSeenAt,
+      }));
   } catch {
     hiringAvailable = false;
+    newJobsAvailable = false;
+    newJobs = [];
   }
 
   return {
@@ -196,6 +255,8 @@ export async function buildWeeklyDigest(now = new Date()): Promise<WeeklyDigest>
     exits,
     hiring,
     hiring_available: hiringAvailable,
+    new_jobs: newJobs,
+    new_jobs_available: newJobsAvailable,
     send: rounds.length > 0 || exits.length > 0,
   };
 }

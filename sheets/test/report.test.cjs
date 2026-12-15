@@ -20,7 +20,6 @@ function release(batchId = "B-2", extraRounds = []) {
 }
 const dayRound = { id: 99, company_id: 5, round_type: "Series C", category: "Series C", announced_date: "2026-12-17", amount_usd: 6e7,
   source_url: "https://news.example/99", verify_status: "2 sources", verify_sources: ["https://second.example/99"], investors: [{ name: "Fund Z", is_lead: true }] };
-const oldDayRound = { ...dayRound, id: 98, announced_date: "2026-12-01", source_url: "https://news.example/98" };
 
 /** Last week's snapshot: the same release with a few differences, as stored in the Report Baseline tab. */
 function lastWeek(cur, edit) {
@@ -30,39 +29,73 @@ function lastWeek(cur, edit) {
   return P.parseSnapshot(P.snapshotCells(snap, 50)); // through the cells, as the app stores it
 }
 
-test("first report: no comparison, rounds of the last 7 days, all open executive roles", () => {
-  const cur = release("B-2", [dayRound, oldDayRound]);
-  const d = P.weeklyReportData(cur, null, { reportDate: "2026-12-21", atlasBase: BASE });
+const G = require("../src/core/digest.js");
+
+/** The Atlas week (GET /api/digest/weekly) as the app reads it, through AtlasDigest.parseWeekly. */
+function atlasWeek(over = {}) {
+  const co = (n, extra = {}) => ({ name: "Company " + n, slug: "c" + n, path: "/companies/c" + n, tagline: "", logo_url: null, ...extra });
+  return G.parseWeekly({
+    schema_version: 1, window: { from: "2026-12-14T07:00:00.000Z", to: "2026-12-21T07:00:00.000Z" },
+    rounds: [
+      { company: co(5, { tagline: "Cloud security for banks.", logo_url: "https://c5.example/logo.png" }), round_type: "Series C", amount_usd: 6e7,
+        announced_date: "2026-12-17", investors: [{ name: "Fund Z", is_lead: true }, { name: "Fund Y", is_lead: false }], source_url: "https://news.example/99" },
+      { company: co(2), round_type: "Seed", amount_usd: null, announced_date: "2026-12-16", investors: [], source_url: "https://news.example/98" },
+    ],
+    new_companies: [], exits: [], hiring: [],
+    new_jobs: [
+      { company: co(5), title: "VP Marketing", department: "Marketing", location: "Tel Aviv, Israel", url: "https://jobs.example/vp-1" },
+      { company: co(5), title: "VP  Marketing ", department: "Marketing", location: "New York, US", url: "https://jobs.example/vp-2" },
+      { company: co(5), title: "Senior Backend Engineer", department: "R&D", location: "Tel Aviv, Israel", url: "https://jobs.example/eng" },
+      { company: co(7), title: "Chief of Staff", department: "", location: "Tel Aviv, Israel", url: "https://jobs.example/cos" },
+      { company: co(7), title: "CFO", department: "Finance", location: "Tel Aviv, Israel", url: "https://jobs.example/cfo" },
+    ],
+    new_jobs_available: true,
+    ...over,
+  });
+}
+
+test("first report: the Atlas week's rounds and new executive roles; no comparison", () => {
+  const cur = release("B-2");
+  const d = P.weeklyReportData(cur, null, { reportDate: "2026-12-21", atlasBase: BASE, weekly: atlasWeek() });
   assert.equal(d.meta.first_report, true);
-  assert.deepEqual(d.observed.new_rounds.map((r) => r.event_id), ["funding:99"], "only the day-dated round within 7 days");
+  assert.equal(d.meta.week_of, "2026-12-21");
+  assert.deepEqual(d.observed.new_rounds.map((r) => r.company.name), ["Company 5", "Company 2"], "largest first");
   const r = d.observed.new_rounds[0];
   assert.equal(r.amount_text, "$60M");
-  assert.deepEqual(r.sources, ["https://news.example/99", "https://second.example/99"]);
+  assert.deepEqual(r.sources, ["https://news.example/99"]);
   assert.equal(r.company.url, BASE + "/companies/c5");
-  assert.equal(d.observed.exec_roles.length, 3);
-  d.observed.exec_roles.forEach((x) => assert.ok(x.sources[0].startsWith("https://jobs.example/"), "every role links to its posting"));
+  assert.equal(r.company.tagline, "Cloud security for banks.");
+  assert.equal(r.company.logo_url, "https://c5.example/logo.png");
+  assert.deepEqual(r.investors, ["Fund Z (lead)", "Fund Y"]);
+  assert.equal(d.observed.new_rounds[1].company.tagline, "", "no Atlas summary: left empty, never written");
+  assert.deepEqual(d.observed.exec_roles.map((x) => [x.company.name, x.title, x.locations.join(" / ")]),
+    [["Company 5", "VP Marketing", "Tel Aviv, Israel / New York, US"], ["Company 7", "CFO", "Tel Aviv, Israel"]],
+    "classified with the release's rules (Chief of Staff and engineers are not executive roles); one role per title with its places");
   assert.deepEqual(d.observed.tier_changes, []);
-  Object.values(d.observed.movers).forEach((m) => { assert.equal(m.available, false); assert.match(m.reason, /First report/); });
   d.inferred.forEach((g) => assert.deepEqual(g.items, []));
-  assert.ok(d.observed.sectors.every((s) => s.prev === null));
   assert.match(P.comparisonLine(d.meta), /^First report: no comparison/);
 });
 
-test("weekly comparison: new rounds and roles, tier changes, movers, inferred entries with their facts", () => {
+test("new executive roles are left out when the job archive is younger than 8 days", () => {
+  const d = P.weeklyReportData(release("B-2"), null, { reportDate: "2026-12-21", atlasBase: BASE, weekly: atlasWeek({ new_jobs_available: false }) });
+  assert.equal(d.observed.exec_roles, null);
+  assert.equal(d.meta.roles_available, false);
+  const slides = P.slidePlan(d);
+  assert.ok(!slides.some((s) => /executive roles/i.test(s.tokens.title || "")), "no roles slide");
+  assert.deepEqual(slides.find((s) => s.layout === "kpi").kpis.map((k) => k.label), ["Funding rounds", "Disclosed funding"]);
+});
+
+test("weekly comparison: tier changes, movers, inferred entries with their facts", () => {
   const cur = release("B-2", [dayRound]);
-  const role7 = cur.events.find((e) => e.event_type === "executive_role_open" && e.company_id === 7).event_id;
   const base = lastWeek(cur, (s) => {
-    s.events = s.events.filter((id) => id !== "funding:99" && id !== role7);
     s.companies[7][3].gtm_cloud_infrastructure[1] = 3; // Company 7 was Tier 3 for Cloud last week, Tier 2 now
     s.companies[1][3].gtm_recruitment[1] = null; // Company 1 had no Recruitment tier, Tier 3 now
     Object.values(s.companies).forEach((c, i) => { if (c[3].growth && c[3].growth[0] !== null) c[3].growth[0] -= i; });
     delete s.companies[3]; // Company 3 was not in last week's population
   });
-  const d = P.weeklyReportData(cur, base, { reportDate: "2026-12-21", atlasBase: BASE });
+  const d = P.weeklyReportData(cur, base, { reportDate: "2026-12-21", atlasBase: BASE, weekly: atlasWeek() });
   assert.equal(d.meta.first_report, false);
   assert.equal(d.meta.same_batch, false);
-  assert.deepEqual(d.observed.new_rounds.map((r) => r.event_id), ["funding:99"]);
-  assert.deepEqual(d.observed.exec_roles.map((r) => r.event_id), [role7]);
 
   const tc = d.observed.tier_changes.map((t) => `${t.company.name}|${t.key}|${t.from}|${t.to}`);
   assert.ok(tc.includes("Company 7|gtm_cloud_infrastructure|Tier 3|Tier 2"));
@@ -89,17 +122,16 @@ test("weekly comparison: new rounds and roles, tier changes, movers, inferred en
   assert.equal(cyber.prev.companies, 3);
   const ecom = d.observed.sectors.find((s) => s.sector === "E-commerce");
   assert.equal(ecom.prev.companies, 0, "a sector absent last week compares with zero");
-  assert.ok(d.observed.coverage.every((c) => typeof c.prev === "number"));
 });
 
 test("no new release since the last report: nothing new, and the comparison line says so", () => {
   const cur = release("B-2");
   const base = P.parseSnapshot(P.snapshotCells(P.snapshot(cur, "2026-12-14")));
-  const d = P.weeklyReportData(cur, base, { reportDate: "2026-12-21", atlasBase: BASE });
+  const d = P.weeklyReportData(cur, base, { reportDate: "2026-12-21", atlasBase: BASE, weekly: atlasWeek() });
   assert.equal(d.meta.same_batch, true);
-  assert.deepEqual(d.observed.new_rounds, []);
-  assert.deepEqual(d.observed.exec_roles, []);
   assert.deepEqual(d.observed.tier_changes, []);
+  const slides = P.slidePlan(d);
+  assert.ok(!slides.some((s) => /Tier changes|Top movers|Possible fit/.test(s.tokens.title || "")), "nothing changed: those slides are left out");
   d.inferred.forEach((g) => assert.deepEqual(g.items, []));
   assert.match(P.comparisonLine(d.meta), /No new release since then/);
 });
@@ -129,44 +161,59 @@ test("snapshot cells: round trip; empty or unreadable means first report", () =>
   assert.ok(!JSON.stringify(snap).includes("@"), "no personal data in the baseline");
 });
 
-test("slides: observed and inferred apart, inferred labeled, rounds sourced, long tables capped", () => {
-  const many = Array.from({ length: 13 }, (_, i) => ({ ...dayRound, id: 200 + i, company_id: 1 + (i % 7), source_url: "https://news.example/" + (200 + i) }));
-  const cur = release("B-2", many);
-  const d = P.weeklyReportData(cur, null, { reportDate: "2026-12-21", atlasBase: BASE });
+test("slides: outward-facing cover, round cards, no internal notes, empty sections left out", () => {
+  const cur = release("B-2");
+  const many = atlasWeek({
+    rounds: Array.from({ length: 13 }, (_, i) => ({
+      company: { name: "Startup " + i, slug: "s" + i, path: "/companies/s" + i, tagline: i % 2 ? "Builds things." : "", logo_url: i % 3 ? null : "https://s.example/" + i + ".png" },
+      round_type: "Seed", amount_usd: (i + 1) * 1e6, announced_date: "2026-12-15", investors: [], source_url: "https://news.example/" + (200 + i),
+    })),
+  });
+  const d = P.weeklyReportData(cur, null, { reportDate: "2026-12-23", atlasBase: BASE, weekly: many });
   const slides = P.slidePlan(d);
-  assert.deepEqual(slides.map((s) => s.layout), ["title", "kpi", "table", "table", "chart", "chart", "method"],
-    "first report: no empty comparison slides (tier changes, movers, possible fit)");
-  assert.ok(!slides.some((s) => /Tier changes|Top movers|Possible fit/.test(s.tokens.title)));
-  assert.match(slides[0].tokens.comparison, /First report/);
+  assert.deepEqual(slides.map((s) => s.layout), ["title", "kpi", "cards", "cards", "cards", "cards", "table", "chart", "end"],
+    "first report: no comparison slides; 13 rounds on 4 card slides; no coverage or method slide");
+  assert.deepEqual(slides[0].tokens, { title: "Israel Startup Weekly", subtitle: "Week of 21/12/2026" }, "the Monday of the report's week");
+  assert.equal(slides[0].logo, true);
+  assert.deepEqual(slides.filter((s) => s.layout === "cards").map((s) => s.cards.length), [4, 4, 4, 1]);
+  assert.equal(slides[2].tokens.title, "Funding rounds (1/4)");
+  const card = slides[2].cards[0];
+  assert.equal(card.name, "Startup 12");
+  assert.equal(card.line, "Seed · $13M");
+  assert.equal(card.url, BASE + "/companies/s12");
+  assert.equal(card.source, "https://news.example/212");
+  assert.equal(card.logo_url, "https://s.example/12.png");
+  assert.equal(card.initials, "S1");
+  slides.filter((s) => s.layout === "cards").forEach((s) => s.cards.forEach((c) => assert.ok(c.source.startsWith("https://news.example/"), "every round has its source")));
+  assert.equal(slides.at(-1).tokens.line, "Data and methodology: " + BASE + "/about");
+  assert.equal(slides.at(-1).link, BASE + "/about");
 
-  const later = P.slidePlan(P.weeklyReportData(cur, lastWeek(cur, () => {}), { reportDate: "2026-12-21", atlasBase: BASE }));
-  assert.deepEqual(later.map((s) => s.layout), ["title", "kpi", "table", "table", "table", "table", "chart", "chart", "inferred", "inferred", "inferred", "method"]);
+  const deck = JSON.stringify(slides);
+  assert.ok(!/B-2|Release|release|scoring rules|Companies scored|Observed|coverage|First report|job data as of/i.test(deck), "no internal notes in the deck");
 
-  const rounds = slides[2];
-  assert.equal(rounds.table.rows.length, P.TABLE_ROWS);
-  assert.equal(rounds.table.more, 3);
-  rounds.table.rows.forEach((r) => assert.ok(r[5].url && r[5].url.startsWith("https://news.example/"), "every round has its source link"));
-
+  const later = P.slidePlan(P.weeklyReportData(cur, lastWeek(cur, (s) => { s.companies[7][3].gtm_cloud_infrastructure[1] = 3; }), { reportDate: "2026-12-21", atlasBase: BASE, weekly: atlasWeek() }));
+  assert.deepEqual(later.map((s) => s.layout), ["title", "kpi", "cards", "table", "table", "chart", "inferred", "end"],
+    "only the possible-fit group with an entry; movers left out (no score moved)");
   later.filter((s) => s.layout === "inferred").forEach((s) => {
     assert.equal(s.tokens.banner, "Inferred, not purchase intent");
     assert.match(s.tokens.note, /not a sign of purchase intent/);
-    assert.match(s.table.empty, /No company entered Tier 1–2/);
   });
-  later.filter((s) => s.layout !== "inferred" && s.layout !== "method").forEach((s) => {
-    assert.ok(!/inferred/i.test(JSON.stringify(s.tokens)), "observed slides carry no inferred content: " + s.tokens.title);
+  later.filter((s) => s.layout !== "inferred").forEach((s) => {
+    assert.ok(!/inferred/i.test(JSON.stringify(s.tokens)), "other slides carry no inferred content: " + s.tokens.title);
   });
-  assert.match(slides.at(-1).tokens.body, /not purchase intent/);
-  assert.match(slides.at(-1).tokens.body, /atlas\.example\/about#growth-signals/);
+
+  const none = P.slidePlan(P.weeklyReportData(cur, null, { reportDate: "2026-12-21", atlasBase: BASE, weekly: atlasWeek({ rounds: [] }) }));
+  const empty = none.find((s) => s.layout === "cards");
+  assert.deepEqual(empty.cards, []);
+  assert.equal(empty.empty, "No new funding rounds this week.");
 
   assert.deepEqual(P.chartData(d, "sectors")[0], ["Sector", "Companies", "Tier 1–2"]);
-  assert.equal(P.chartData(d, "coverage").length, d.observed.coverage.length + 1);
-  assert.throws(() => P.chartData(d, "nope"));
+  assert.throws(() => P.chartData(d, "coverage"));
 });
 
 test("email and formatting: deck link, inferred labeled, nothing estimated", () => {
-  const cur = release("B-2", [{ ...dayRound, amount_usd: null }]);
-  const d = P.weeklyReportData(cur, null, { reportDate: "2026-12-21" });
-  assert.equal(d.observed.new_rounds[0].amount_text, "undisclosed");
+  const d = P.weeklyReportData(release("B-2"), null, { reportDate: "2026-12-21", weekly: atlasWeek() });
+  assert.equal(d.observed.new_rounds[1].amount_text, "undisclosed");
   assert.equal(d.kpis.undisclosed_rounds, 1);
   const text = P.emailText(d, "https://docs.google.com/presentation/d/abc/edit");
   assert.match(text, /https:\/\/docs\.google\.com\/presentation\/d\/abc\/edit/);
@@ -175,4 +222,8 @@ test("email and formatting: deck link, inferred labeled, nothing estimated", () 
   assert.equal(P.usd(4e6), "$4M");
   assert.equal(P.usd(0), "undisclosed");
   assert.equal(P.dateLabel("2026-12-21"), "Dec 21, 2026");
+  assert.equal(P.mondayOf("2026-12-27"), "2026-12-21", "a Sunday belongs to the week that started on Monday");
+  assert.equal(P.dmy("2026-12-14"), "14/12/2026");
+  assert.equal(P.initials("Acme Robotics"), "AR");
+  assert.equal(P.initials("Wiz"), "WI");
 });

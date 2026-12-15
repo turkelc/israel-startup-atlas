@@ -87,7 +87,9 @@ test("digest: addresses stay in the Subscribers tab; the test digest goes to the
   assert.match(body("deleteFormResponse_"), /e\.source\.deleteResponse\(e\.response\.getId\(\)\)/);
   // The Monday trigger runs the digest on its own (after the report, even if it failed); a manual report build never sends it.
   assert.match(body("weeklyReportTrigger"), /try \{\s*gtm = runWeeklyReport_\(\)\.gtm \|\| null;\s*\} catch[\s\S]*runWeeklyDigest_\(gtm\);/);
-  assert.ok(!/Digest/.test(body("buildWeeklyReport") + body("runWeeklyReport_")), "the menu build and the report itself send no digest");
+  const reportCode = body("buildWeeklyReport") + body("runWeeklyReport_");
+  assert.ok(!/runWeeklyDigest_|sendSubscriberMail_|digestContent|readSubscribers_|Subscribers/.test(reportCode), "the menu build and the report itself send no digest");
+  assert.ok(!/fetchWeeklyDigestData_\([^)]/.test(reportCode), "the report reads the Atlas week with the same plain GET (no arguments)");
   assert.match(body("runWeeklyDigest_"), /if \(!AtlasDigest\.shouldSend\(weekly\)\) \{\s*writeDigestContent_\(null\);/, "no round and no exit: no digest");
   // The Atlas request is a plain GET: nothing about subscribers goes out.
   const fetch = body("fetchWeeklyDigestData_");
