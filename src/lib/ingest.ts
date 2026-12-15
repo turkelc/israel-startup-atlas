@@ -9,6 +9,7 @@
  */
 export { investorKey, investorDisplayName, INVESTOR_DISPLAY_NAMES, classifyInvestor, aliasKey } from "./investor-key";
 import { isRoundupSource, promoteAnnouncement } from "./roundup";
+import { isAggregatorLink } from "./outlets";
 import { normalizeRoundType, normRoundType, sameRoundKind, withReportedAs } from "./round-type";
 import { combinedStages, roundLabel as reportLabel, sameRound } from "./round-dedupe";
 export { normalizeRoundType, normRoundType, sameRoundKind } from "./round-type";
@@ -46,6 +47,8 @@ export interface DealEvent {
   sourceUrl: string;
   /** Hide the company if this event creates it, e.g. when the source does not say it is Israeli. */
   newCompanyHiddenReason?: string | null;
+  /** israel_evidence of the company if this event creates it (e.g. "Reported by CTech: <url>"). */
+  newCompanyIsraelEvidence?: string | null;
 }
 
 export type IngestResult =
@@ -79,6 +82,8 @@ export async function resolveCompany(input: {
   origin: "event" | "ats_discovery" | "portfolio" | "manual";
   /** Set only on a company this call creates (e.g. "pending review: ..."); an existing company is never hidden here. */
   hiddenReason?: string | null;
+  /** Set only on a company this call creates. */
+  israelEvidence?: string | null;
 }): Promise<{ company: typeof companies.$inferSelect; created: boolean }> {
   const name = input.name.trim();
   const domain = domainOf(input.website);
@@ -125,6 +130,7 @@ export async function resolveCompany(input: {
       isUnicorn: 0,
       origin: input.origin,
       hiddenReason: input.hiddenReason ?? null,
+      israelEvidence: input.israelEvidence ?? null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     })
@@ -176,6 +182,14 @@ function addNote(notes: string | null, note: string | null): string | null {
   return notes ? (notes.includes(note) ? notes : `${notes} · ${note}`) : note;
 }
 
+/** The round's main source: the publisher's page rather than an aggregator link, the other kept as a source. */
+export function preferPublisher(p: { sourceUrl: string | null; others: string[] }): { sourceUrl: string | null; others: string[] } {
+  if (!p.sourceUrl || !isAggregatorLink(p.sourceUrl)) return p;
+  const publisher = p.others.find((u) => /^https?:\/\//.test(u) && !isAggregatorLink(u));
+  if (!publisher) return p;
+  return { sourceUrl: publisher, others: [...p.others.filter((u) => u !== publisher), p.sourceUrl] };
+}
+
 /* ---------- ingest ---------- */
 
 export async function ingestEvent(e: DealEvent): Promise<IngestResult> {
@@ -201,6 +215,7 @@ async function ingestRound(e: DealEvent): Promise<IngestResult> {
     hqCity: e.hqCity,
     origin: "event",
     hiddenReason: e.newCompanyHiddenReason ?? null,
+    israelEvidence: e.newCompanyIsraelEvidence ?? null,
   });
 
   // Same round reported by several outlets (or a part of a combined round reported on its own): see round-dedupe.ts.
@@ -219,7 +234,8 @@ async function ingestRound(e: DealEvent): Promise<IngestResult> {
     if (e.sourceUrl && e.sourceUrl !== dup.sourceUrl && !sources.includes(e.sourceUrl)) sources.push(e.sourceUrl);
     // A roundup (list article) is not the round's main source once an announcement article reports it: see roundup.ts.
     const mainIsRoundup = !!dup.sourceUrl && isRoundupSource(dup.sourceUrl, await companiesCiting(dup.sourceUrl));
-    const primary = promoteAnnouncement(dup.sourceUrl ?? e.sourceUrl, sources, (u) => (u === dup.sourceUrl ? mainIsRoundup : isRoundupSource(u)));
+    // A Google News link gives way to the publisher's own page when the same round arrives from both.
+    const primary = preferPublisher(promoteAnnouncement(dup.sourceUrl ?? e.sourceUrl, sources, (u) => (u === dup.sourceUrl ? mainIsRoundup : isRoundupSource(u))));
     const differs = reportLabel(dup) !== reportLabel(incoming);
     const note = differs ? `Also reported as ${reportLabel(wholeIncoming ? dup : incoming)} (${wholeIncoming ? dup.sourceUrl ?? "" : e.sourceUrl})` : null;
     await db
@@ -286,6 +302,7 @@ async function ingestExit(e: DealEvent): Promise<IngestResult> {
     hqCity: e.hqCity,
     origin: "event",
     hiddenReason: e.newCompanyHiddenReason ?? null,
+    israelEvidence: e.newCompanyIsraelEvidence ?? null,
   });
 
   // An exit's price is the company's value (it feeds valuation and exit totals): for an IPO that is the
@@ -296,7 +313,11 @@ async function ingestExit(e: DealEvent): Promise<IngestResult> {
   if (dup) {
     await db
       .update(acquisitions)
-      .set({ priceUsd: dup.priceUsd ?? price, sourceUrl: dup.sourceUrl ?? e.sourceUrl, summary: dup.summary ?? e.summary ?? null })
+      .set({
+        priceUsd: dup.priceUsd ?? price,
+        sourceUrl: !dup.sourceUrl || (isAggregatorLink(dup.sourceUrl) && !isAggregatorLink(e.sourceUrl)) ? e.sourceUrl : dup.sourceUrl,
+        summary: dup.summary ?? e.summary ?? null,
+      })
       .where(eq(acquisitions.id, dup.id));
   } else {
     await db.insert(acquisitions).values({

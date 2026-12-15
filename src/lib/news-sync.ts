@@ -19,6 +19,12 @@ const FEEDS: FeedConfig[] = [
     url: "https://news.google.com/rss/search?q=site:calcalistech.com+raises+OR+funding+OR+acquired+when:45d&hl=en-US&gl=US&ceid=US:en",
   },
   {
+    // CTech publishes no RSS of its own (checked 2026-12-15: /rss, /feed and the sitemaps are 404 or 403), so a
+    // second query takes everything CTech published in the last 3 days, whatever the headline's wording.
+    name: "CTech by Calcalist (last 3 days)",
+    url: "https://news.google.com/rss/search?q=site:calcalistech.com+when:3d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
     name: "Times of Israel Tech (Search RSS)",
     url: "https://news.google.com/rss/search?q=site:timesofisrael.com+%22Israeli+startup%22+OR+%22Tel+Aviv%22+raises+OR+acquired+when:45d&hl=en-US&gl=US&ceid=US:en",
   },
@@ -86,6 +92,20 @@ function normalizeDate(raw: unknown): string {
   return d.toISOString();
 }
 
+/** Items read from each feed. Google News answers a search in relevance order, so items are sorted by date first. */
+export const ITEMS_PER_FEED = 100;
+
+type FeedItem = { pubDate?: unknown; published?: unknown; updated?: unknown } | null | undefined;
+
+/** Newest first by pubDate (RSS) or published/updated (Atom); items without a readable date go last. */
+export function newestFirst<T extends FeedItem>(items: T[]): T[] {
+  const time = (it: T) => {
+    const t = new Date(String(it?.pubDate ?? it?.published ?? it?.updated ?? "")).getTime();
+    return Number.isNaN(t) ? -Infinity : t;
+  };
+  return items.map((it, i) => ({ it, i, t: time(it) })).sort((a, b) => b.t - a.t || a.i - b.i).map((x) => x.it);
+}
+
 export interface FeedSyncReport {
   feed: string;
   status: "ok" | "error";
@@ -131,7 +151,7 @@ export async function syncNewsFeeds() {
       const parsed = parser.parse(xmlText);
       const channel = parsed?.rss?.channel ?? parsed?.feed;
       const rawItems = channel?.item ?? channel?.entry ?? [];
-      const items = (Array.isArray(rawItems) ? rawItems : [rawItems]).slice(0, 40);
+      const items = newestFirst(Array.isArray(rawItems) ? rawItems : [rawItems]).slice(0, ITEMS_PER_FEED);
 
       let inserted = 0;
       const now = new Date().toISOString();

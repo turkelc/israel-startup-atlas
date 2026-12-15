@@ -13,6 +13,9 @@ test("placeholder names from news are caught", () => {
     "Unnamed Startup",
     "an Israeli company",
     "Two Israeli startups",
+    "U.S. aircraft maintenance business",
+    "a German payments firm",
+    "אירגיולר",
     "",
   ]) {
     assert.equal(isPlaceholderCompanyName(n), true, n);
@@ -23,6 +26,7 @@ test("real company names are not placeholders", () => {
   for (const n of [
     "Wiz", "Cato Networks", "Next Insurance", "Stealthmole", "Unit 8200 Ventures", "Startup Nation Central",
     "Red Dot Company", "Next Venture", "VYBS", "Smart Shooter", "Israel Aerospace Industries", "Plnty",
+    "monday.com", "eToro", "TAT Technologies", "ShopperAI", "Irregular", "Check Point Software", "Wix.com",
   ]) {
     assert.equal(isPlaceholderCompanyName(n), false, n);
   }

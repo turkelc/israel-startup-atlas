@@ -16,6 +16,7 @@ function onOpen() {
     .addSeparator()
     .addSubMenu(SpreadsheetApp.getUi().createMenu("Admin")
       .addItem("Set up sheet", "setupSheet")
+      .addItem("Install all triggers", "installAllTriggers")
       .addItem("Install daily refresh trigger", "installDailyTrigger")
       .addItem("Set up weekly report", "setupWeeklyReport")
       .addItem("Install weekly report trigger", "installWeeklyReportTrigger")

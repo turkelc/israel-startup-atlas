@@ -76,6 +76,15 @@ export async function siteIsraelEvidence(website: string, homeHtml?: string): Pr
   return found.find(Boolean) ?? null;
 }
 
+/**
+ * israel_evidence after a website is found. Evidence from the news (a trusted outlet, a quote of the source, a
+ * confirmed origin) is about the company and is kept; evidence from an earlier website is replaced by the new site's.
+ */
+export function evidenceAfterSiteCheck(current: string | null | undefined, site: string | null | undefined): string | null {
+  if (current && /^(Reported by |Source says |Israeli origin: )/.test(current)) return current;
+  return site ?? null;
+}
+
 export interface VerifiedSite {
   html: string;
   israel: string | null;
@@ -203,7 +212,7 @@ export async function enrichCompany(companyId: number) {
             website: found.website,
             domain: domainOf(found.website),
             logoUrl: await findLogo(found.website, found.html),
-            israelEvidence: found.israel ?? null,
+            israelEvidence: evidenceAfterSiteCheck(c.israelEvidence, found.israel),
             websiteStatus: "verified",
             websiteCheckedAt: now,
             hqCity: c.hqCity === "Israel" && found.hqCity ? found.hqCity : c.hqCity,
@@ -300,7 +309,7 @@ export async function retryWebsites(limit = 20) {
           website: found.website,
           domain,
           logoUrl: await findLogo(found.website, found.html),
-          israelEvidence: found.israel ?? null,
+          israelEvidence: evidenceAfterSiteCheck(c.israelEvidence, found.israel),
           websiteStatus: "verified",
           websiteCheckedAt: now,
           atsProvider: null,

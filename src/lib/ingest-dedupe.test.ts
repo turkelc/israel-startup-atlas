@@ -45,3 +45,45 @@ test("Apptor: the Seed part merges into the Pre-Seed + Seed round; Sett keeps tw
   await ingestEvent(ev({ companyName: "Sett", companyWebsite: "https://sett.example", roundType: "Series A", amountUsd: 15e6, announcedDate: "2025-05", sourceUrl: "https://news.example/a" }));
   assert.equal(rows("sett").length, 2);
 });
+
+test("the same round from a Google News link and the publisher's link: one round, two sources, the publisher's first", async () => {
+  const { sqlite } = await import("@/db");
+  const { ingestEvent, preferPublisher } = await import("./ingest");
+  const rows = (slug: string) => sqlite.prepare("SELECT r.* FROM funding_rounds r JOIN companies c ON c.id = r.company_id WHERE c.slug = ? ORDER BY r.id").all(slug) as Record<string, unknown>[];
+  const gn = "https://news.google.com/rss/articles/CBMiZ0FVX3lxTE5r?oc=5";
+  const pub = "https://www.calcalistech.com/ctechnews/article/shopperai";
+  const shopper = { companyName: "ShopperAI", companyWebsite: null, roundType: "Seed", amountUsd: 9_000_000, announcedDate: "2026-12-14" };
+
+  // Google News first (published date), then the publisher's feed a day later.
+  assert.equal((await ingestEvent(ev({ ...shopper, sourceUrl: gn }))).status, "inserted");
+  assert.equal((await ingestEvent(ev({ ...shopper, sourceUrl: pub, announcedDate: "2026-12-15" }))).status, "merged");
+  assert.equal((await ingestEvent(ev({ ...shopper, sourceUrl: gn }))).status, "merged", "the same link again changes nothing");
+  const a = rows("shopperai");
+  assert.equal(a.length, 1, "one round");
+  assert.equal(a[0].source_url, pub, "the publisher's page is the main source");
+  assert.deepEqual(JSON.parse(String(a[0].verify_sources)), [gn], "the Google News link is kept, once");
+  assert.equal((sqlite.prepare("SELECT count(*) n FROM companies WHERE slug LIKE 'shopperai%'").get() as { n: number }).n, 1, "one company");
+
+  // The other order: the publisher first stays first.
+  await ingestEvent(ev({ ...shopper, companyName: "CartCo", sourceUrl: pub + "-cart" }));
+  await ingestEvent(ev({ ...shopper, companyName: "CartCo", sourceUrl: gn + "&cart" }));
+  const b = rows("cartco");
+  assert.equal(b.length, 1);
+  assert.equal(b[0].source_url, pub + "-cart");
+  assert.deepEqual(JSON.parse(String(b[0].verify_sources)), [gn + "&cart"]);
+
+  assert.deepEqual(preferPublisher({ sourceUrl: gn, others: ["https://a.example/x"] }), { sourceUrl: "https://a.example/x", others: [gn] });
+  assert.deepEqual(preferPublisher({ sourceUrl: gn, others: [] }), { sourceUrl: gn, others: [] }, "no publisher link: unchanged");
+});
+
+test("a new company from a trusted outlet is created visible with the outlet and link as evidence", async () => {
+  const { sqlite } = await import("@/db");
+  const { ingestEvent } = await import("./ingest");
+  await ingestEvent(ev({ companyName: "Visibleco", companyWebsite: null, sourceUrl: "https://www.calcalistech.com/v", newCompanyHiddenReason: null,
+    newCompanyIsraelEvidence: "Reported by CTech: https://www.calcalistech.com/v" }));
+  const c = sqlite.prepare("SELECT hidden_reason, israel_evidence FROM companies WHERE slug = 'visibleco'").get() as Record<string, unknown>;
+  assert.deepEqual(c, { hidden_reason: null, israel_evidence: "Reported by CTech: https://www.calcalistech.com/v" });
+  await ingestEvent(ev({ companyName: "Visibleco", companyWebsite: null, sourceUrl: "https://x.example/v", newCompanyIsraelEvidence: "other" }));
+  assert.equal((sqlite.prepare("SELECT israel_evidence e FROM companies WHERE slug = 'visibleco'").get() as { e: string }).e,
+    "Reported by CTech: https://www.calcalistech.com/v", "an existing company's evidence is not overwritten");
+});

@@ -14,6 +14,11 @@ const PLACEHOLDER_PATTERNS: RegExp[] = [
   /^\s*(startup|company|firm|the startup|the company)\s*$/i,
   // "<First Last> startup" / "<First Last>'s startup": a founder's name instead of the company's.
   /^\s*[A-Z][\w.-]*(\s+[A-Z][\w.-]*){1,2}('s)?\s+(startup|new startup|company|venture)\s*$/,
+  // A description instead of a name: "U.S. aircraft maintenance business", "a German payments firm".
+  /^\s*(an?\s+|the\s+)?([A-Z][\w.&-]*\s+)?([a-z][\w-]*\s+)+(business|company|firm|startup|unit|division|subsidiary|operations|provider|maker|developer|platform)\s*$/,
+  // Hebrew only (Globes' Hebrew feed): the company's own Latin-letter name is not in the source, and a
+  // transliteration would be a guess that splits the company in two (Irregular / אירגיולר).
+  /^[^A-Za-z]*[\u0590-\u05FF][^A-Za-z]*$/,
 ];
 
 export function isPlaceholderCompanyName(name: string | null | undefined): boolean {

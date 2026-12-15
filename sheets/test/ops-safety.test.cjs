@@ -141,3 +141,36 @@ test("web app: ?view=report returns only a validated Slides link", () => {
   assert.deepEqual(X.latestReport([["url", deck], ["date", "Dec 21"], ["batch_id", "B"]]), { ok: false });
   assert.deepEqual(X.latestReport([["url", deck + "#x"], ["date", "2026-12-21"], ["batch_id", "B"]]), { ok: false });
 });
+
+test("nightly start and health check: GitHub only through one dispatch call; the token never leaves the header", () => {
+  const manifest = JSON.parse(read(path.join(SRC, "appsscript.json")));
+  assert.deepEqual(manifest.urlFetchWhitelist, [
+    "https://israel-startup-atlas.vercel.app/",
+    "https://generativelanguage.googleapis.com/",
+    "https://api.github.com/",
+  ]);
+  assert.equal((allOps.match(/api\.github\.com/g) || []).length, 1, "one GitHub URL, built in AtlasHealth.dispatchRequest");
+  assert.equal((allOps.match(/GITHUB_DISPATCH_TOKEN"\)/g) || []).length, 3, "read in three places, never written");
+  assert.ok(!/setProperty\("GITHUB_DISPATCH_TOKEN"/.test(allOps), "the owner sets the token by hand");
+  const dispatch = body("dispatchAtlasUpdate_");
+  assert.match(body("dispatchFull"), /dispatchAtlasUpdate_\("full"\)/);
+  assert.match(body("dispatchQuick"), /dispatchAtlasUpdate_\("quick"\)/);
+  assert.match(dispatch, /UrlFetchApp\.fetch\(req\.url, req\.options\)/);
+  for (const call of dispatch.match(/(log_|sendOwnerMail_|setState_)\([^;]*;/g) || []) {
+    const code = call.replace(/"(?:[^"\\]|\\.)*"/g, '""'); // the words of a message may say "token"; its values may not
+    assert.ok(!/\b(token|req)\b/.test(code), "no token in logs, state or mail: " + call);
+  }
+  const check = body("morningHealthCheck") + body("fetchHealth_");
+  assert.match(body("fetchHealth_"), /UrlFetchApp\.fetch\(base \+ "\/api\/health", \{ muteHttpExceptions: true, headers: \{ Accept: "application\/json" \} \}\)/);
+  assert.ok(!/payload|method|readSubscribers_|sendSubscriberMail_/.test(check), "a plain GET; only the owner is mailed");
+  assert.match(body("morningHealthCheck"), /if \(!AtlasHealth\.shouldMail\(problems, fresh\)\) return;/, "a quiet morning sends nothing");
+  assert.match(read(path.join(SRC, "app", "menu.js")), /\.addItem\("Install all triggers", "installAllTriggers"\)/);
+  const install = body("installAllTriggers");
+  for (const f of ["installDispatchTriggers_", "installHealthCheckTrigger_", "installDailyTrigger", "installWeeklyReportTrigger"]) assert.ok(install.includes(f + "()"), f);
+  assert.match(body("installDispatchTriggers_"), /newTrigger\("dispatchFull"\)\.timeBased\(\)\.everyDays\(1\)\.atHour\(3\)\.inTimezone\(HEALTH_TZ_\)/);
+  assert.match(body("installDispatchTriggers_"), /QUICK_HOURS_\.forEach[\s\S]*newTrigger\("dispatchQuick"\)\.timeBased\(\)\.everyDays\(1\)\.atHour\(h\)\.inTimezone\(HEALTH_TZ_\)/);
+  assert.match(allOps, /var QUICK_HOURS_ = \[7, 13, 19\];/);
+  assert.match(body("installHealthCheckTrigger_"), /atHour\(9\)\.inTimezone\(HEALTH_TZ_\)/, "after the 07:00 quick run");
+  assert.match(body("runWeeklyReport_"), /sendOwnerMail_\("Israel Startup Weekly: " \+ week, AtlasReport\.emailText\(data, url\) \+ AtlasHealth\.weeklyHiddenText\(fetchHealth_\(\)\)\)/,
+    "the hidden list goes only into the owner's email, not the deck or the digest");
+});
