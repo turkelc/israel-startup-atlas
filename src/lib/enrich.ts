@@ -158,16 +158,21 @@ const SKIP_DOMAINS = /linkedin|crunchbase|calcalist|globes|wikipedia|google|face
  * otherwise asks the model (no search) for its best domain guesses. Either way every
  * suggestion is verified by opening the site, so a wrong guess is simply dropped.
  */
-export async function findWebsite(name: string, tagline: string, sector = ""): Promise<{ website: string; hqCity?: string; html?: string; israel?: string | null } | null> {
+export async function findWebsite(
+  name: string, tagline: string, sector = "", opts: { search?: boolean } = { search: true }
+): Promise<{ website: string; hqCity?: string; html?: string; israel?: string | null } | null> {
   if (!hasGemini()) return null;
   const desc = tagline ? ` (${tagline})` : "";
   let candidates: string[] = [];
   let hqCity: string | undefined;
 
   try {
+    // Grounding only for a new company (at most 3 a day, gemini-budget.ts); a retry goes straight to the model.
+    if (opts.search === false) throw new Error("no grounding for retries");
     const ans = await geminiSearchJson<{ website?: string; hqCity?: string }>(
       `Find the official website of the Israeli technology company "${name}"${desc}.
-Return {"website": "https://...", "hqCity": "city in Israel or empty"}. Use {"website": ""} if you are not sure it is the same company.`
+Return {"website": "https://...", "hqCity": "city in Israel or empty"}. Use {"website": ""} if you are not sure it is the same company.`,
+      "website"
     );
     if (ans?.website) candidates.push(ans.website);
     hqCity = ans?.hqCity || undefined;
@@ -177,7 +182,8 @@ Return {"website": "https://...", "hqCity": "city in Israel or empty"}. Use {"we
       const ans = await geminiJson<{ domains: string[] }>(
         `Israeli technology company: "${name}"${desc}. What are the most likely domains of its official website?
 List up to 3 domains, most likely first (e.g. "example.com"). Return an empty list if you do not know this company.`,
-        { type: "OBJECT", properties: { domains: { type: "ARRAY", items: { type: "STRING" } } }, required: ["domains"] }
+        { type: "OBJECT", properties: { domains: { type: "ARRAY", items: { type: "STRING" } } }, required: ["domains"] },
+        { step: "website" }
       );
       candidates = ans.domains ?? [];
     } catch {
@@ -202,9 +208,10 @@ export async function enrichCompany(companyId: number) {
 
   if (!c.domain) {
     try {
-      // Gemini + Search when a key is set, otherwise (or if it finds nothing) verified domain guesses.
-      const found = (await findWebsite(c.name, c.tagline, c.sector).catch(() => null)) ??
-        (await guessWebsite(c.name, c.tagline, c.sector).then((w) => (w ? { website: w.website, hqCity: undefined, html: w.html, israel: w.israel } : null)));
+      // Verified domain guesses first (no Gemini); then Gemini, with grounding only within the daily cap
+      // (gemini-budget.ts: 3 a day), otherwise the model's own domain guesses.
+      const found = (await guessWebsite(c.name, c.tagline, c.sector).then((w) => (w ? { website: w.website, hqCity: undefined, html: w.html, israel: w.israel } : null))) ??
+        (await findWebsite(c.name, c.tagline, c.sector).catch(() => null));
       if (found) {
         await db
           .update(companies)
@@ -293,8 +300,9 @@ export async function retryWebsites(limit = 20) {
   let improved = 0;
   for (const c of rows) {
     const found =
-      (await findWebsite(c.name, c.tagline, c.sector).catch(() => null)) ??
-      (await guessWebsite(c.name, c.tagline, c.sector).then((w) => (w ? { website: w.website, html: w.html, israel: w.israel } : null)));
+      // Domain guesses first (no Gemini), then the model without grounding.
+      (await guessWebsite(c.name, c.tagline, c.sector).then((w) => (w ? { website: w.website, html: w.html, israel: w.israel } : null))) ??
+      (await findWebsite(c.name, c.tagline, c.sector, { search: false }).catch(() => null));
     if (!found) {
       await db.update(companies).set({ websiteCheckedAt: now }).where(eq(companies.id, c.id));
       continue;

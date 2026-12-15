@@ -13,7 +13,7 @@
 import { and, asc, eq, isNotNull, isNull, like } from "drizzle-orm";
 import { db } from "@/db";
 import { acquisitions, companies, fundingRounds, meta, syncLogs } from "@/db/schema";
-import { geminiSearchJson, hasGemini, searchAvailable } from "./gemini";
+import { geminiSearchJson, hasGemini, searchAvailable, GeminiQuotaError } from "./gemini";
 import { NOT_ISRAELI_IN_SOURCE } from "./company-guards";
 import { OUTLET_EVIDENCE_PREFIX } from "./outlets";
 import { fetchHtml } from "./logo";
@@ -152,13 +152,15 @@ async function searchOrigin(c: typeof companies.$inferSelect, now: number) {
   let found: { quote: string; url: string } | null = null;
   let failed = false;
   try {
-    const a = await geminiSearchJson<Answer>(PROMPT(c.name, c.tagline, (await creatingSource(c.id)) ?? "unknown"));
+    const a = await geminiSearchJson<Answer>(PROMPT(c.name, c.tagline, (await creatingSource(c.id)) ?? "unknown"), "origin");
     if (a?.israeli && a.quote && a.url) {
       const page = await fetchHtml(a.url, 10000);
       problem = page ? originEvidenceProblem(c.name, a.quote, a.url, pageText(page.html)) : "the page could not be fetched";
       if (!problem) found = { quote: a.quote.trim(), url: page!.finalUrl || a.url };
     } else problem = "no page states it";
-  } catch {
+  } catch (e) {
+    // A budget limit, 402 or 429: nothing was checked; the company keeps its state for a later run.
+    if (e instanceof GeminiQuotaError) return { failed: false, changed: false, skipped: e.message };
     failed = true;
     problem = "search failed";
   }
@@ -177,13 +179,15 @@ async function searchForeign(c: typeof companies.$inferSelect, now: number) {
   let found: { quote: string; url: string } | null = null;
   let failed = false;
   try {
-    const a = await geminiSearchJson<ForeignAnswer>(FOREIGN_PROMPT(c.name, c.tagline, (await creatingSource(c.id)) ?? "unknown"));
+    const a = await geminiSearchJson<ForeignAnswer>(FOREIGN_PROMPT(c.name, c.tagline, (await creatingSource(c.id)) ?? "unknown"), "origin");
     if (a?.foreign === true && a.israeli_founders === false && a.israel_rnd === false && a.quote && a.url) {
       const page = await fetchHtml(a.url, 10000);
       problem = page ? foreignEvidenceProblem(c.name, a.quote, a.url, pageText(page.html)) : "the page could not be fetched";
       if (!problem) found = { quote: a.quote.trim(), url: page!.finalUrl || a.url };
     } else problem = "not shown to be foreign";
-  } catch {
+  } catch (e) {
+    // A budget limit, 402 or 429: nothing was checked; the company keeps its state for a later run.
+    if (e instanceof GeminiQuotaError) return { failed: false, changed: false, skipped: e.message };
     failed = true;
     problem = "search failed";
   }
@@ -205,19 +209,22 @@ export async function verifyNewCompanyOrigins(max = MAX_SEARCHES_PER_RUN) {
   const fromOutlets = (await db.select().from(companies)
     .where(and(isNull(companies.hiddenReason), like(companies.israelEvidence, `${OUTLET_EVIDENCE_PREFIX}%`)))).sort(newest);
   let searched = 0, failed = 0, confirmed = 0, foreign = 0;
+  let skipped: string | null = null;
   for (const c of hidden) {
     if (searched >= max || !searchAvailable()) break;
     if (!dueForCheck(c.createdAt, await readState(c.id), now)) continue;
     searched++;
     const r = await searchOrigin(c, now);
+    if ("skipped" in r && r.skipped) { searched--; skipped = r.skipped; break; }
     if (r.failed) failed++;
     if (r.changed) confirmed++;
   }
   for (const c of fromOutlets) {
-    if (searched >= max || !searchAvailable()) break;
+    if (skipped || searched >= max || !searchAvailable()) break;
     if (!dueForCheck(c.createdAt, null, now) || (await readState(c.id, "foreign_check"))) continue;
     searched++;
     const r = await searchForeign(c, now);
+    if ("skipped" in r && r.skipped) { searched--; skipped = r.skipped; break; }
     if (r.failed) failed++;
     if (r.changed) foreign++;
   }
@@ -226,10 +233,10 @@ export async function verifyNewCompanyOrigins(max = MAX_SEARCHES_PER_RUN) {
     syncType: "origin_check",
     status,
     itemsProcessed: confirmed + foreign,
-    message: `${searched} searches: ${confirmed} hidden companies confirmed Israeli and made visible, ${foreign} outlet-reported companies shown to be foreign and hidden for review.`,
+    message: `${searched} searches: ${confirmed} hidden companies confirmed Israeli and made visible, ${foreign} outlet-reported companies shown to be foreign and hidden for review.${skipped ? ` Stopped: ${skipped}.` : ""}`,
     createdAt: new Date().toISOString(),
   });
-  return { status: status === "partial" ? "success" : status, searched, confirmed, foreign, failed };
+  return { status: status === "partial" ? "success" : status, searched, confirmed, foreign, failed, skipped };
 }
 
 /** For the health report: hidden new companies, newest first, with the article that created them. */

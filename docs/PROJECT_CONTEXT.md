@@ -71,10 +71,18 @@ portfolio_skips.
   SmartRecruiters `releasedDate`); Comeet has none, so it stays null. Job URLs pass through
   `stripTrackingParams` (`url-clean.ts`: drops pms_*, utm_* and params holding an email).
 - `portfolio.ts` + `src/db/seed-funds.ts` (88 Israeli funds): portfolio crawler (3 page layouts)
-- `round-verify.ts`: second source per round (Google News RSS throttled 2.5s, company press pages, Gemini
-  search); amount must match ±10%; investors kept only if named verbatim in the article
-- `funding-history.ts`: earlier rounds per company via Gemini Search, each confirmed in its own article;
-  skips a round if one of the same stage exists within 60 days
+- `round-verify.ts`: second source per round. Free paths first (publisher link, Atlas headlines already in
+  `news_signals`, Google News RSS, company press pages); Gemini Search only for rounds added in the last 7 days
+  with a disclosed amount, ≤5 a day. Amount must match ±10%; investors kept only if named verbatim
+- `funding-history.ts`: earlier rounds via Gemini Search, only for companies added in the last 30 days, ≤3 a
+  day, each round confirmed in its own article; skips a round if one of the same stage exists within 60 days
+- `gemini.ts` + `gemini-budget.ts`: every Gemini call goes through a spending guard with counters in `meta`
+  (`gemini:<day>:…`, `gemini:<month>:…`): grounded calls per step and day (round_verify 5, funding_history 3,
+  origin 3, website 3, discovery 0), ≤10 a day, ≤150 search queries a month, $4 a month in all (non-essential
+  calls stop at 75%). A limit skips the step without an error. Key in the `x-goog-api-key` header, 45 s / 60 s
+  timeouts, HTTP status + short key-free summary in sync_logs (`gemini_error`) and `/api/health` (`gemini`);
+  402 and 429 get their own heading in the morning mail. Limits can be raised with the repo variables
+  `GEMINI_MONTHLY_USD`, `GEMINI_GROUNDED_PER_DAY`, `GEMINI_GROUNDED_QUERIES_PER_MONTH`
 - `format.ts`: `roundCategory()` + `ROUND_CATEGORIES` (Pre-Seed, Seed, Series A, B, C, D+, Growth & Other,
   Undisclosed); `jobDateLabel()` ("Posted <date>" or "Added <date>", in UTC)
 - `queries.ts`: all page data; overview is 2026-only (`OVERVIEW_YEAR`)
@@ -102,9 +110,9 @@ tab has an "Exit" column with Acquisition / IPO badges, no Status column), Inves
   non-GET API request (prevents vandalism)
 - GitHub Actions `.github/workflows/nightly.yml`, started by the operations sheet (Apps Script, workflow_dispatch
   with the `GITHUB_DISPATCH_TOKEN` Script Property), Israel time: **quick** at 07:00, 13:00, 19:00 (news, newest
-  first, 100 per feed → deal extraction, newest first, ≤90 headlines → enrich 10 new companies → verify 15 rounds) and
-  **full** at 03:00 (origin checks of new companies, ≤10 grounded searches → website fixes → logos → unverified
-  websites → funding history (10) → board discovery → jobs → data quality). GitHub's own 01:17 UTC schedule (it
+  first, 100 per feed → deal extraction, newest first, ≤90 headlines → enrich 10 new companies → verify 10 rounds) and
+  **full** at 03:00 (origin checks of new companies, ≤3 grounded searches → website fixes → logos → unverified
+  websites → funding history (3 new companies) → board discovery → jobs → data quality). GitHub's own 01:17 UTC schedule (it
   started 13–19 hours late) is the fallback for full only. One concurrency group; a full run skips when today's
   full already succeeded. Each run writes one `nightly_quick` / `nightly_full` row in sync_logs, read by
   `GET /api/health`; the sheet's `morningHealthCheck` (09:00) mails the owner only when something is wrong or a
@@ -116,7 +124,11 @@ tab has an "Exit" column with Acquisition / IPO badges, no Status column), Inves
   fetched page shows a foreign base with no Israeli link around it. Descriptions ("U.S. aircraft maintenance
   business") and Hebrew-only names (Globes' Hebrew feed) never create a company.
   Repo secrets: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `GEMINI_API_KEY`
-- Gemini billing: prepaid credits (₪15, auto-reload off); paid tier includes 5,000 grounded searches/month
+- Gemini billing: prepaid credits, auto-reload off. Grounding is billed per search query ($14 / 1,000 on
+  Gemini 3+; one prompt often runs 2–3 queries). The "5,000 free a month" assumption did not hold: December
+  2026 cost ₪53.8, ₪5.6 of it tokens. Target: ≤ ₪15 a month, enforced by `gemini-budget.ts`
+- Nightly time limits: each step has its own budget and the run has a deadline (`NIGHTLY_DEADLINE_MIN`); the
+  `record` step always runs. Job timeouts: quick 11 min, full 32 min
 
 ## Commands
 | Command | Purpose |

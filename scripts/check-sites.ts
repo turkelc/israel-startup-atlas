@@ -15,9 +15,10 @@ async function checkGemini() {
   const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   if (!key) return console.log("Gemini: GEMINI_API_KEY is empty");
   const call = async (body: object) => {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      signal: AbortSignal.timeout(30_000),
       body: JSON.stringify(body),
     });
     const text = await res.text();
@@ -25,13 +26,7 @@ async function checkGemini() {
     return "OK: " + (JSON.parse(text)?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text).join("") ?? "").slice(0, 120);
   };
   console.log(`Gemini (${model}) plain:  ` + (await call({ contents: [{ parts: [{ text: "Reply with the single word: pong" }] }] })));
-  console.log(
-    `Gemini (${model}) search: ` +
-      (await call({
-        contents: [{ parts: [{ text: 'What is the official website domain of the Israeli startup "Traceloop"? Answer with the domain only.' }] }],
-        tools: [{ google_search: {} }],
-      }))
-  );
+  // No grounded test call here: grounding is billed per search query and counted only through src/lib/gemini.ts.
 }
 
 (async () => {

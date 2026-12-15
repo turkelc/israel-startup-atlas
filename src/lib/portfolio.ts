@@ -204,7 +204,8 @@ export async function findFundWebsite(name: string): Promise<string | null> {
     try {
       const ans = await geminiJson<{ domains: string[] }>(
         `Israeli venture capital / investment firm: "${name}". List up to 3 likely domains of its official website, most likely first. Empty list if unknown.`,
-        { type: "OBJECT", properties: { domains: { type: "ARRAY", items: { type: "STRING" } } }, required: ["domains"] }
+        { type: "OBJECT", properties: { domains: { type: "ARRAY", items: { type: "STRING" } } }, required: ["domains"] },
+        { step: "portfolio" }
       );
       tries.push(...(ans.domains ?? []));
     } catch {
@@ -229,7 +230,7 @@ const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
 async function websiteForName(name: string): Promise<string | null> {
   const found = await withTimeout(
     (async () => {
-      const g = await findWebsite(name, "", "").catch(() => null);
+      const g = await findWebsite(name, "", "", { search: false }).catch(() => null); // no grounding for portfolio names
       if (g) return g.website;
       for (const d of domainCandidates(name).slice(0, 4)) {
         const ok = await fetchHtml(`https://${d}`, 6000);

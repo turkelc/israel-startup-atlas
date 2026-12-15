@@ -73,5 +73,7 @@ test("buildHealth: quick and full runs, last success per step, hidden companies 
     foreign_quote: "London-based ShopCo", foreign_url: "https://uk.example/shopco",
   }] });
   const text = JSON.stringify(h);
-  assert.ok(!/@|token|secret|turso|gemini|key=/i.test(text), "no addresses, keys or settings");
+  // The gemini section holds counts, limits and error statuses only (its "in_tokens" are model tokens, not credentials).
+  assert.ok(!/@|secret|turso|key=|AIza|github_pat|ghp_|"token"/i.test(text), "no addresses, keys or credentials");
+  assert.ok(h.gemini && h.gemini.month.calls === 0 && h.gemini.last_error === null, "the Gemini section, empty without calls");
 });

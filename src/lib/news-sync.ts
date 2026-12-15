@@ -114,6 +114,28 @@ export interface FeedSyncReport {
   error?: string;
 }
 
+export const GOOGLE_NEWS_GAP_MS = 1500;
+export const FEED_RETRY_MS = 5000;
+
+/** One feed: 9 s timeout; an HTTP error, a timeout or an answer without a feed is an error with that reason. */
+export async function fetchFeed(url: string): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      signal: AbortSignal.timeout(9000),
+      headers: { "User-Agent": "IL-Tech-Finder/1.0 (RSS Reader)", Accept: "application/rss+xml, application/xml, text/xml" },
+      cache: "no-store",
+    });
+  } catch (e) {
+    const name = (e as Error)?.name;
+    throw new Error(name === "TimeoutError" || name === "AbortError" ? "timeout after 9 s" : `network error (${(e as Error)?.message ?? e})`);
+  }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const text = await res.text();
+  if (!/<rss|<feed|<channel/i.test(text)) throw new Error("no feed in the answer");
+  return text;
+}
+
 export async function syncNewsFeeds() {
   await ensureSeeded();
 
@@ -128,24 +150,19 @@ export async function syncNewsFeeds() {
 
   for (const feed of FEEDS) {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9000);
+      // Google News answers bursts from one address (a GitHub runner) with 429/503 or not at all: a short pause
+      // between its feeds, and one retry after 5 s for a feed that failed (timeout, HTTP error, no feed in the answer).
+      if (/news\.google\.com/.test(feed.url)) await new Promise((r) => setTimeout(r, GOOGLE_NEWS_GAP_MS));
       let xmlText = "";
       try {
-        const res = await fetch(feed.url, {
-          signal: controller.signal,
-          headers: {
-            "User-Agent": "IL-Tech-Finder/1.0 (RSS Reader)",
-            Accept: "application/rss+xml, application/xml, text/xml",
-          },
-          cache: "no-store",
-        });
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
+        xmlText = await fetchFeed(feed.url);
+      } catch (first) {
+        await new Promise((r) => setTimeout(r, FEED_RETRY_MS));
+        try {
+          xmlText = await fetchFeed(feed.url);
+        } catch (second) {
+          throw new Error(`${(first as Error).message}; retry: ${(second as Error).message}`);
         }
-        xmlText = await res.text();
-      } finally {
-        clearTimeout(timer);
       }
 
       const parsed = parser.parse(xmlText);
@@ -239,7 +256,8 @@ export async function syncNewsFeeds() {
     syncType: "news_rss",
     status,
     itemsProcessed: totalInserted,
-    message: `Fetched ${succeeded.length}/${reports.length} feeds (${totalInserted} new headlines).`,
+    message: `Fetched ${succeeded.length}/${reports.length} feeds (${totalInserted} new headlines).` +
+      reports.filter((r) => r.status === "error").map((r) => ` ${r.feed}: ${r.error}.`).join(""),
     createdAt: new Date().toISOString(),
   });
 

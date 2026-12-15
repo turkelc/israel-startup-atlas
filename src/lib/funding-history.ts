@@ -67,11 +67,13 @@ export async function historyForCompany(companyId: number) {
       }${c.tagline ? `, ${c.tagline}` : ""}, from its founding until today.
 Return {"rounds": [{"date": "YYYY-MM-DD or YYYY-MM", "round": "...", "amount_musd": number or null, "valuation_musd": number or null, "lead_investors": [...], "investors": [...], "source_url": "URL of a news article or press release reporting this round"}]}.
 Amounts in millions of USD. Only rounds you found in sources; empty list if none.
-${TOTAL_IS_NOT_A_ROUND}`
+${TOTAL_IS_NOT_A_ROUND}`,
+      "funding_history"
     );
     listed = ans?.rounds ?? [];
   } catch (e) {
-    if (e instanceof GeminiQuotaError) return { company: c.name, status: "skipped: Gemini quota", added: 0, quota: true };
+    // A budget limit, 402 or 429: not checked (history_checked_at unchanged), tried again on a later run.
+    if (e instanceof GeminiQuotaError) return { company: c.name, status: `skipped: ${e.message}`, added: 0, quota: true };
     listed = [];
   }
 
@@ -160,11 +162,14 @@ ${TOTAL_IS_NOT_A_ROUND}`
   return { company: c.name, status: `${listed.length} listed, ${added} added, ${merged} merged, ${dropped} not verifiable`, added };
 }
 
-/** Companies whose history was never checked (or not in 90 days), funded and larger companies first. */
-export async function historyPending(limit = 30, log: (s: string) => void = () => {}) {
-  const cutoff = new Date(Date.now() - 90 * 24 * 3600 * 1000).toISOString();
+/** Grounding budget (16 Dec 2026): only companies added in the last 30 days, never re-checked. */
+export const HISTORY_NEW_DAYS = 30;
+
+/** New companies whose history was never checked, funded and larger companies first (at most 3 a day: gemini-budget.ts). */
+export async function historyPending(limit = 3, log: (s: string) => void = () => {}) {
+  const since = new Date(Date.now() - HISTORY_NEW_DAYS * 24 * 3600 * 1000).toISOString();
   const rows = (await db.select().from(companies))
-    .filter((c) => !c.hiddenReason && (!c.historyCheckedAt || c.historyCheckedAt < cutoff))
+    .filter((c) => !c.hiddenReason && !c.historyCheckedAt && Boolean(c.createdAt) && c.createdAt! >= since)
     .sort((a, b) => (b.totalFundingUsd ?? 0) - (a.totalFundingUsd ?? 0));
   const batch = rows.slice(0, limit);
   let added = 0;
@@ -174,7 +179,7 @@ export async function historyPending(limit = 30, log: (s: string) => void = () =
       if (!r) continue;
       added += r.added;
       log(`  ${r.company}: ${r.status}`);
-      if ((r as { quota?: boolean }).quota) return { processed: i + 3, added, left: rows.length - i - 3, stopped: "Gemini quota" };
+      if ((r as { quota?: boolean }).quota) return { processed: i, added, left: rows.length - i, stopped: r.status };
     }
   }
   await db.insert(syncLogs).values({

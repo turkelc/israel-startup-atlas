@@ -141,7 +141,8 @@ export async function extractPendingSignals(max = MAX_CANDIDATES) {
     try {
       out = await geminiJson<Extracted[]>(
         PROMPT(batch.map((s, k) => headlineLine(s, k)).join("\n")),
-        SCHEMA
+        SCHEMA,
+        { step: "extraction", essential: true }
       );
     } catch {
       errors++;

@@ -59,6 +59,7 @@ var AtlasHealth = (function () {
       out.push("Trigger not installed: " + t.label + ". Run Growth Signals → Admin → Install all triggers.");
     });
     if (!ctx.tokenSet) out.push("GITHUB_DISPATCH_TOKEN is not set in Script Properties: the Atlas updates cannot be started.");
+    geminiAlerts(health, nowMs).forEach(function (a) { out.push(a.text); });
     ["full", "quick"].forEach(function (mode) {
       var d = ctx.dispatches && ctx.dispatches[mode];
       if (d && d.ok === false && hoursSince(d.at, nowMs) <= MAX_AGE_HOURS[mode]) {
@@ -67,6 +68,50 @@ var AtlasHealth = (function () {
       }
     });
     return out;
+  }
+
+  // ---- Gemini (health.gemini, from src/lib/gemini-budget.ts): credits, quota, budget ----
+  var RECENT_ERROR_HOURS = 26;
+
+  /**
+   * The Gemini alerts, each with its own heading in the mail: HTTP 402 (prepaid credits used up), HTTP 429 (quota
+   * or rate limit), and the monthly budget reached. From today's error counts and the last error (within 26 hours,
+   * so last evening's quick run counts in the morning).
+   */
+  function geminiAlerts(health, nowMs) {
+    var g = health && health.gemini;
+    if (!g) return [];
+    var errors = (g.today && g.today.errors) || {};
+    var last = g.last_error;
+    var recent = function (status) {
+      return (errors[status] || 0) > 0 || (last && last.status === status && hoursSince(last.at, nowMs) <= RECENT_ERROR_HOURS);
+    };
+    var lastText = function (status) {
+      return last && last.status === status ? " Last: " + last.at + " in " + last.step + ": " + last.summary : "";
+    };
+    var out = [];
+    if (recent("402")) {
+      out.push({ kind: "402", heading: "GEMINI CREDITS USED UP (HTTP 402)", subject: "Gemini credits used up (HTTP 402)",
+        text: "Gemini answered HTTP 402: the prepaid credits are used up. Every Gemini step is skipped until you add credit in Google AI Studio (Billing)." + lastText("402") });
+    }
+    if (recent("429")) {
+      out.push({ kind: "429", heading: "GEMINI QUOTA (HTTP 429)", subject: "Gemini quota (HTTP 429)",
+        text: "Gemini answered HTTP 429 (rate limit or quota). Grounded search pauses for 6 hours; the rest retries on the next run." + lastText("429") });
+    }
+    if (g.budget_reached) {
+      out.push({ kind: "budget", heading: "GEMINI MONTHLY BUDGET REACHED", subject: "Gemini monthly budget reached",
+        text: "This month's Gemini budget is used ($" + g.month.cost_usd + " of $" + g.limits.monthly_usd + "): Gemini steps are skipped until next month." });
+    }
+    return out;
+  }
+
+  /** One line: this month's spend and today's grounded searches, for every mail. */
+  function geminiUsageLine(health) {
+    var g = health && health.gemini;
+    if (!g) return null;
+    return "Gemini this month: $" + g.month.cost_usd + " (about " + g.month.cost_nis + " NIS) of $" + g.limits.monthly_usd +
+      "; grounded searches today " + g.today.grounded + " of " + g.limits.grounded_per_day + ", search queries this month " + g.month.queries +
+      " of " + g.limits.grounded_queries_per_month + "; skipped calls this month " + g.month.skipped + ".";
   }
 
   function list(health, key) {
@@ -137,12 +182,19 @@ var AtlasHealth = (function () {
 
   function val(x) { return x === null || x === undefined ? "?" : String(x); }
 
-  /** The morning mail: problems first, then the last runs, then the hidden companies. */
-  function mailText(problemList, health, newItems) {
+  /** The morning mail: Gemini alerts under their own headings, other problems, the last runs, the hidden companies. */
+  function mailText(problemList, health, newItems, nowMs) {
     var lines = [];
-    if (problemList.length) {
+    var alerts = geminiAlerts(health, nowMs === undefined ? Date.now() : nowMs);
+    var alertTexts = {};
+    alerts.forEach(function (a) {
+      alertTexts[a.text] = true;
+      lines.push(a.heading, a.text, "");
+    });
+    var others = problemList.filter(function (p) { return !alertTexts[p]; });
+    if (others.length) {
       lines.push("Something needs a look:");
-      problemList.forEach(function (p) { lines.push("- " + p); });
+      others.forEach(function (p) { lines.push("- " + p); });
       lines.push("");
     }
     if (health && health.runs) {
@@ -151,10 +203,13 @@ var AtlasHealth = (function () {
         ", deal events: " + val(q.events) + ", new companies: " + val(q.new_companies) + ".");
       lines.push("Last full run: " + (f.last_run_at || "none") + ".");
       lines.push("Companies pending review (all reasons): " + val(health.hidden_review && health.hidden_review.pending_count) + ".");
+      var usage = geminiUsageLine(health);
+      if (usage) lines.push(usage);
       lines.push("");
     }
     lines = lines.concat(hiddenSections(health, newItems));
-    var subject = problemList.length ? "Atlas health: " + problemList.length + " problem" + (problemList.length === 1 ? "" : "s")
+    var subject = alerts.length ? "Atlas health: " + alerts.map(function (a) { return a.subject; }).join("; ")
+      : problemList.length ? "Atlas health: " + problemList.length + " problem" + (problemList.length === 1 ? "" : "s")
       : "Atlas health: " + newItems.length + " new hidden compan" + (newItems.length === 1 ? "y" : "ies") + " to review";
     return { subject: subject, body: lines.join("\n") };
   }
@@ -183,6 +238,7 @@ var AtlasHealth = (function () {
     SCHEMA_VERSION: SCHEMA_VERSION, MAX_AGE_HOURS: MAX_AGE_HOURS, GITHUB_REPO: GITHUB_REPO, REQUIRED_TRIGGERS: REQUIRED_TRIGGERS,
     problems: problems, missingTriggers: missingTriggers, hiddenItems: hiddenItems, newHidden: newHidden, shouldMail: shouldMail,
     mailText: mailText, weeklyHiddenText: weeklyHiddenText, dispatchRequest: dispatchRequest,
+    geminiAlerts: geminiAlerts, geminiUsageLine: geminiUsageLine,
   };
 })();
 

@@ -9,7 +9,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { companies, syncLogs } from "@/db/schema";
-import { geminiSearchJson, hasGemini } from "./gemini";
+import { geminiSearchJson, hasGemini, GeminiQuotaError } from "./gemini";
 import { ATS_PROVIDERS, parseBoardUrl } from "./ats-registry";
 import { resolveCompany } from "./ingest";
 import { discoveryReviewReason } from "./company-guards";
@@ -38,9 +38,12 @@ export async function discoverIsraeliBoards(opts: { maxQueries?: number } = {}) 
     try {
       found = await geminiSearchJson<Lead[]>(
         `List up to 25 technology companies that currently have job openings in ${city}, Israel on public ${p.name} job boards.
-Return [{"company": "name", "boardUrl": "the public ${p.name} board URL"}]. Only include URLs you actually found.`
+Return [{"company": "name", "boardUrl": "the public ${p.name} board URL"}]. Only include URLs you actually found.`,
+        "discovery"
       );
-    } catch {
+    } catch (e) {
+      // Off by default since 16 Dec 2026 (GEMINI_GROUNDED_DISCOVERY = 0): a budget limit ends the step quietly.
+      if (e instanceof GeminiQuotaError) return { status: "skipped", reason: e.message, leads, created, verified };
       continue;
     }
     for (const lead of found ?? []) {
