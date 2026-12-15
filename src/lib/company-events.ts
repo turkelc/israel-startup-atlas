@@ -162,7 +162,17 @@ export function matchCompany<C extends { id: number; slug: string; name: string;
   const match = bySlug.length === 1 ? bySlug[0] : byNorm.length === 1 ? byNorm[0] : null;
   if (!match) return null;
   const t = flat(text);
-  return t.includes(flat(match.name)) || t.includes(flat(n)) ? match : null;
+  if (hasWord(t, match.name)) return match;
+  // The model's name is in the text, and differs from the Atlas name by a legal form only ("Wiz" ~ "Wiz Inc").
+  // Name-matching drops words like "Security" or "Labs": "AIR" (an eVTOL maker) must not become "AIR Security".
+  return hasWord(t, n) && flat(n.replace(LEGAL_FORM, "")) === flat(match.name.replace(LEGAL_FORM, "")) ? match : null;
+}
+
+const LEGAL_FORM = /[,\s]+(inc|ltd|llc|corp|corporation|co|limited|plc|gmbh)\.?$/i;
+/** The name as a whole word in already-flattened text ("air" is not in "airline"). */
+function hasWord(t: string, name: string) {
+  const w = flat(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return w.length > 0 && new RegExp(`(^|[^a-z0-9])${w}($|[^a-z0-9])`).test(t);
 }
 
 export interface NewsEventInput {
@@ -186,6 +196,12 @@ export async function recordNewsEvent(e: NewsEventInput): Promise<{ status: "ins
   const missing = missingKeyFacts(e.type, e.details, e.companyName, e.source.text);
   const verbatim = missing.length === 0;
   const now = new Date().toISOString();
+  // The same article again (a re-run, or the model wording a detail differently: "Florida" vs "US, Florida"):
+  // it is already a source of this company's event of this type, so nothing new is recorded.
+  const known = await db.select({ id: companyEvents.id, status: companyEvents.status }).from(companyEventSources)
+    .innerJoin(companyEvents, eq(companyEvents.id, companyEventSources.eventId))
+    .where(and(eq(companyEventSources.url, e.source.url), eq(companyEvents.companyId, e.companyId), eq(companyEvents.eventType, e.type)));
+  if (known.length) return { status: "merged", eventId: known[0].id, verified: known[0].status === "verified" };
   const candidates = await db.select().from(companyEvents)
     .where(and(eq(companyEvents.companyId, e.companyId), eq(companyEvents.eventType, e.type), eq(companyEvents.dedupeKey, key)));
   const same = candidates.find((x) => x.status !== "rejected" && daysApart(x.eventDate, e.eventDate) <= SAME_EVENT_DAYS);

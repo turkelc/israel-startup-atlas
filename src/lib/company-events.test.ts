@@ -54,6 +54,12 @@ test("an event is recorded only for a visible Atlas company named in the headlin
   assert.equal(matchCompany("Unknown Startup", "Unknown Startup opens office", all), null, "no new company from an event");
   assert.equal(matchCompany("Wiz", "Another company appoints a CMO", all), null, "the name must be in the headline");
   assert.equal(matchCompany("Monday.com", "monday.com launches monday AI", all)?.id, 3);
+  // Found in the idempotency run: an eVTOL maker called AIR was matched to AIR Security (name-matching drops "Security").
+  const more = [...all, { id: 4, slug: "air-security", name: "AIR Security", hiddenReason: null }, { id: 5, slug: "gong-io", name: "Gong Inc", hiddenReason: null }];
+  assert.equal(matchCompany("AIR", "Israeli eVTOL Developer AIR Officially Opens Its US Headquarters in Florida", more), null);
+  assert.equal(matchCompany("AIR Security", "AIR Security opens a London office", more)?.id, 4);
+  assert.equal(matchCompany("Gong", "Gong names a new CFO", more)?.id, 5, "a legal form may be missing from the headline");
+  assert.equal(matchCompany("Wiz", "Wizard Labs appoints a CMO", more), null, "whole words only");
 });
 
 test("one event with several sources; idempotent; a new event after 30 days; verification upgrades", async () => {
@@ -73,6 +79,10 @@ test("one event with several sources; idempotent; a new event after 30 days; ver
   assert.equal(again.status, "merged");
   const one = (q: string) => sqlite.prepare(q).get() as any;
   assert.equal(one("SELECT COUNT(*) n FROM company_event_sources").n, 1, "the same URL is never added twice");
+  // Found in the idempotency run: the second extraction of the same headline worded a detail differently.
+  const reworded = await E.recordNewsEvent({ ...base, details: { person: "D. Levi", title: "CMO" }, eventDate: "2026-12-10", source: src("https://news.google.com/rss/articles/x", "Wiz names Dana Levi CMO") });
+  assert.deepEqual([reworded.status, reworded.eventId], ["merged", a.eventId]);
+  assert.equal(one("SELECT COUNT(*) n FROM company_events").n, 1, "the same article never makes a second event");
 
   const b = await E.recordNewsEvent({ ...base, eventDate: "2026-12-12", source: src("https://www.calcalistech.com/ctechnews/article/abc", "Wiz appoints Dana Levi as Chief Marketing Officer") });
   assert.equal(b.status, "merged");
