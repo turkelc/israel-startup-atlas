@@ -104,14 +104,14 @@ function sendOwnerMail_(subject, body, htmlBody) {
 var MAIL_SENDER_NAME_ = "Israel Startup Atlas";
 
 /**
- * The only email to anyone other than the owner: one digest subscriber, by kind. A confirmation request goes only to
- * a pending row, a welcome or a digest only to an active (confirmed) row. Keeps the daily quota reserve for the
+ * The only email to anyone other than the owner: one digest subscriber, by kind. A welcome or a digest goes only to
+ * an active row (single opt-in: the subscribe form makes a row active). Keeps the daily quota reserve for the
  * owner's alerts: returns false instead of sending when the quota is at the reserve. An error never carries the
  * address (only the subscriber id).
  */
 function sendSubscriberMail_(row, kind, content) {
   var S = AtlasDigest.STATUS;
-  var allowed = kind === "confirm" ? row.status === S.pending : (kind === "welcome" || kind === "digest") && row.status === S.active;
+  var allowed = (kind === "welcome" || kind === "digest") && row.status === S.active;
   if (!allowed) throw new Error("subscriber mail refused: " + kind + " for a " + row.status + " subscriber (" + row.subscriber_id + ")");
   var to = AtlasDigest.normEmail(row.email);
   if (!AtlasDigest.isEmail(to)) throw new Error("subscriber mail refused: no address for " + row.subscriber_id);

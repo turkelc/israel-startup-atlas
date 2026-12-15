@@ -95,15 +95,19 @@ Release tab (checksum-verified, never drafts); the week's funding rounds and new
 Scopes added for these two features: `presentations`, `drive.file` (only files the script created),
 `forms`, `script.send_mail`, `userinfo.email`.
 
-## Weekly Israel Startup Digest by email (double opt-in)
+## Weekly Israel Startup Digest by email
 A subscriber-facing weekly email, separate from the Slides report (which stays the owner's).
 - **Admin → Create digest forms** (once; re-running keeps the forms): creates the subscribe form (email + a
-  required consent box) and the manage form (token + "Confirm my subscription" / "Unsubscribe"), their submit
+  required consent box) and the manage form (token + action), their submit
   triggers, the Subscribers tab and a random `DIGEST_TOKEN_SECRET` in Script Properties. It shows the subscribe
   form's link: set it in Vercel as `DIGEST_FORM_URL` to show "Subscribe" on the home page, above the funding rounds list and as "Weekly digest" in the footer.
-- Subscribing writes a `pending` row and sends one confirmation email with a prefilled manage-form link.
-  Limits: one confirmation per address per 24 hours, 20 a day; unconfirmed rows expire after 7 days. An address
-  that is already subscribed gets no email. Confirming makes the row `active` and sends a welcome email.
+- Single opt-in: submitting the form with the consent box ticked writes an `active` row and sends one welcome
+  email whose only link is Unsubscribe (a prefilled manage-form link). Limits: one welcome per address per 24
+  hours (also after unsubscribing), 20 a day. An address that is already active gets no email. Every digest's
+  footer holds only the Unsubscribe link. The manage form's "Confirm my subscription" choice stays only so old
+  confirmation links still work.
+- **Admin → Activate pending subscribers (one time)**: after a Yes/No confirmation, turns the `pending` rows left
+  from the earlier double opt-in into `active` ones. It sends no email.
 - **Content** (Atlas `GET /api/digest/weekly`, public data only, cached for an hour; in this order): funding
   rounds added to the Atlas in the last 7 days and announced in the last 30 (amount, round type, investors named
   in the sources, announced date, source and Atlas page), companies added in the week (with the source that
@@ -123,9 +127,8 @@ A subscriber-facing weekly email, separate from the Slides report (which stays t
 - **Admin → Send test digest to me**: a digest built now from the Atlas, to the owner only (marked when the
   week would be skipped).
 - Privacy: addresses are only in the Subscribers tab (never in git, logs, the Atlas database, the Atlas request
-  or the public web app). Form responses are deleted from the forms once handled. Unsubscribed and expired rows
+  or the public web app). Form responses are deleted from the forms once handled. Unsubscribed rows
   keep only `sha256:<hash>` of the address. Tokens are HMACs of a random nonce; the tab holds the nonce and the
   token's hash, never the token. Logs and alerts carry counts and subscriber ids only. Mail goes out only through
-  `sendOwnerMail_` (the owner) and `sendSubscriberMail_` (confirmation to a pending row, anything else to an
-  active one). No new scopes; the public web app is unchanged (`spreadsheets.readonly`).
+  `sendOwnerMail_` (the owner) and `sendSubscriberMail_` (welcome or digest, only to an active row). No new scopes; the public web app is unchanged (`spreadsheets.readonly`).
 - Logic: `src/core/digest.js` (tested); forms, triggers and sending: `src/app/digest.js`.

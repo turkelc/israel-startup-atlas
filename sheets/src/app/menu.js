@@ -22,6 +22,7 @@ function onOpen() {
       .addItem("Create data issue form", "createIssueForm")
       .addItem("Create digest forms", "createDigestForms")
       .addItem("Send test digest to me", "sendTestDigest")
+      .addItem("Activate pending subscribers (one time)", "activatePendingSubscribers")
       .addItem("Enable digest sending", "enableDigestSending")
       .addItem("Disable digest sending", "disableDigestSending")
       .addItem("Check live batch on Atlas", "checkLiveBatch")
