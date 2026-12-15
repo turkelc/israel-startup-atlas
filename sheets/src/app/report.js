@@ -9,7 +9,8 @@
  * Each run (menu "Build weekly report now" or the Monday 09:00 trigger): verify the release, compare it with
  * last week's report baseline, copy the template, fill it, share it read-only with anyone who has the link,
  * write {url, date, batch_id} to the LATEST_REPORT named range (read by the public web app's ?view=report),
- * replace the baseline and email the link to the owner. Drive access is drive.file: only files this script
+ * replace the baseline and email the link to the owner. The Monday trigger then runs the subscribers' digest
+ * (app/digest.js) on its own, even if the report failed. Drive access is drive.file: only files this script
  * created.
  */
 var REPORT_TZ_ = "Asia/Jerusalem";
@@ -62,9 +63,19 @@ function buildWeeklyReport() {
   toast_("Weekly report ready: " + r.url);
 }
 
-/** Trigger entry point (Mondays 09:00 Israel time). */
+/**
+ * Trigger entry point (Mondays 09:00 Israel time): the Slides report for the owner, then the subscribers' digest.
+ * A failed report is reported to the owner and does not stop the digest (it then has no GTM section).
+ */
 function weeklyReportTrigger() {
-  runWeeklyReport_();
+  var gtm = null;
+  try {
+    gtm = runWeeklyReport_().gtm || null;
+  } catch (e) {
+    sendOwnerMail_("Growth Signals weekly report failed", "The weekly report stopped with an error:\n\n" + String(e && e.message ? e.message : e) +
+      "\n\nThe subscribers' digest still runs, without its GTM section. See the QA & Run Logs tab.");
+  }
+  runWeeklyDigest_(gtm);
 }
 
 function installWeeklyReportTrigger() {
@@ -100,6 +111,7 @@ function runWeeklyReport_() {
     SpreadsheetApp.flush();
     sendOwnerMail_("Growth Signals weekly report " + reportDate, AtlasReport.emailText(data, url));
     out.url = url;
+    out.gtm = data.meta.same_batch ? null : data.inferred; // for the subscribers' digest: only a new release
     return { rows: plan.length, details: url + " · " + AtlasReport.comparisonLine(data.meta) };
   });
   return out;

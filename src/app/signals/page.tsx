@@ -8,6 +8,7 @@ import { scoringEmbedUrl } from "@/lib/signals-embed";
 import { queryParams } from "@/lib/signals-custom";
 import { getLatestReport } from "@/lib/signals-report";
 import { issueFormTemplate } from "@/lib/issue-form";
+import { digestFormUrl } from "@/lib/digest-form";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Growth Signals for GTM Intelligence" };
@@ -16,6 +17,7 @@ export default async function SignalsPage({ searchParams }: { searchParams: Prom
   const panelUrl = scoringEmbedUrl();
   const [data, sp, report] = await Promise.all([getSignalsPage(), searchParams, getLatestReport(panelUrl)]);
   const issueTemplate = issueFormTemplate();
+  const digestUrl = digestFormUrl();
   // Shared custom view (?score=…&w=…): format-checked here, checked against the rules in the browser.
   const initialQuery = queryParams(sp.score, sp.w);
 
@@ -24,10 +26,20 @@ export default async function SignalsPage({ searchParams }: { searchParams: Prom
       <div>
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <h1 className="text-xl font-bold text-slate-900">Growth Signals for GTM Intelligence</h1>
-          {report && (
-            <a href={report.url} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-blue-600 hover:underline">
-              Weekly report, {formatDate(report.date)} ↗
-            </a>
+          {(report || digestUrl) && (
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              {report && (
+                <a href={report.url} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-blue-600 hover:underline">
+                  Weekly report, {formatDate(report.date)} ↗
+                </a>
+              )}
+              {digestUrl && (
+                <a href={digestUrl} target="_blank" rel="noopener noreferrer"
+                  className="text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md px-2.5 py-1">
+                  Get the weekly digest
+                </a>
+              )}
+            </div>
           )}
         </div>
         <p className="text-xs text-slate-500 mt-0.5">
