@@ -2,6 +2,7 @@
  * Data quality checks (read-only). Used by scripts/dq-report.ts now, and by the nightly job in Phase 4.
  * "hard" checks must be 0; "trend" checks are tracked over time.
  */
+import { isRoundupSource } from "./roundup";
 import { db } from "@/db";
 import { acquisitions, companies, fundingRounds, investors, jobPostings, roundInvestors } from "@/db/schema";
 import { isPlaceholderCompanyName } from "./company-guards";
@@ -91,6 +92,19 @@ export async function runDataQualityChecks(): Promise<Check[]> {
   const exitedNoSource = visible.filter((c) => (c.status === "Public" || c.status === "Acquired") && !exitByCompany.has(c.id));
   const exitNoSource = exits.filter((a) => a.targetCompanyId && visibleIds.has(a.targetCompanyId) && !a.sourceUrl);
 
+  // Roundup sources (list articles): a round whose main source is a roundup, and one with no other source at all.
+  const citing = new Map<string, Set<number>>();
+  for (const r of rounds) if (r.sourceUrl) (citing.get(r.sourceUrl) ?? citing.set(r.sourceUrl, new Set()).get(r.sourceUrl)!).add(r.companyId);
+  const roundupMain = rounds.filter((r) => isRoundupSource(r.sourceUrl, citing.get(r.sourceUrl ?? "")?.size ?? 0));
+  const otherSources = (v: string | null) => {
+    try {
+      return (JSON.parse(v || "[]") as unknown[]).length;
+    } catch {
+      return 0;
+    }
+  };
+  const roundupOnly = roundupMain.filter((r) => otherSources(r.verifySources) === 0);
+
   return [
     { id: "dup_companies", label: "Duplicate companies (same domain or name)", kind: "hard", value: dupCompanies.length, examples: ex(dupCompanies) },
     { id: "dup_investors", label: "Confirmed duplicate investors (same merge key)", kind: "hard", value: dupInvestors.length, examples: ex(dupInvestors) },
@@ -114,6 +128,8 @@ export async function runDataQualityChecks(): Promise<Check[]> {
     { id: "exit_but_active", label: "Companies with an IPO or acquisition but status Active", kind: "hard", value: exitButActive.length, examples: ex(exitButActive.map((c) => `${c.id} ${c.name}`)) },
     { id: "exited_without_exit_row", label: "Public/Acquired companies without a sourced exit row", kind: "hard", value: exitedNoSource.length, examples: ex(exitedNoSource.map((c) => `${c.id} ${c.name}: ${c.status}`)) },
     { id: "exits_no_source", label: "Exits (IPO/acquisition) without a source", kind: "hard", value: exitNoSource.length, examples: ex(exitNoSource.map((a) => `${a.id} ${a.targetName}`)) },
+    { id: "rounds_roundup_main_source", label: "Rounds whose main source is a roundup list", kind: "trend", value: roundupMain.length, examples: [] },
+    { id: "rounds_roundup_only", label: "Rounds sourced only by a roundup list", kind: "trend", value: roundupOnly.length, examples: ex(roundupOnly.map((r) => String(r.id))) },
     { id: "stage_categories", label: `Stage categories in use (of ${ROUND_CATEGORIES.length})`, kind: "trend", value: new Set(rounds.map((r) => roundCategory(r.roundType))).size, examples: [] },
   ];
 }

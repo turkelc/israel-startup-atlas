@@ -134,19 +134,25 @@ test("slides: observed and inferred apart, inferred labeled, rounds sourced, lon
   const cur = release("B-2", many);
   const d = P.weeklyReportData(cur, null, { reportDate: "2026-12-21", atlasBase: BASE });
   const slides = P.slidePlan(d);
-  assert.deepEqual(slides.map((s) => s.layout), ["title", "kpi", "table", "table", "table", "table", "chart", "chart", "inferred", "inferred", "inferred", "method"]);
+  assert.deepEqual(slides.map((s) => s.layout), ["title", "kpi", "table", "table", "chart", "chart", "method"],
+    "first report: no empty comparison slides (tier changes, movers, possible fit)");
+  assert.ok(!slides.some((s) => /Tier changes|Top movers|Possible fit/.test(s.tokens.title)));
+  assert.match(slides[0].tokens.comparison, /First report/);
+
+  const later = P.slidePlan(P.weeklyReportData(cur, lastWeek(cur, () => {}), { reportDate: "2026-12-21", atlasBase: BASE }));
+  assert.deepEqual(later.map((s) => s.layout), ["title", "kpi", "table", "table", "table", "table", "chart", "chart", "inferred", "inferred", "inferred", "method"]);
 
   const rounds = slides[2];
   assert.equal(rounds.table.rows.length, P.TABLE_ROWS);
   assert.equal(rounds.table.more, 3);
   rounds.table.rows.forEach((r) => assert.ok(r[5].url && r[5].url.startsWith("https://news.example/"), "every round has its source link"));
 
-  slides.filter((s) => s.layout === "inferred").forEach((s) => {
+  later.filter((s) => s.layout === "inferred").forEach((s) => {
     assert.equal(s.tokens.banner, "Inferred, not purchase intent");
     assert.match(s.tokens.note, /not a sign of purchase intent/);
-    assert.match(s.table.empty, /First report/);
+    assert.match(s.table.empty, /No company entered Tier 1–2/);
   });
-  slides.filter((s) => s.layout !== "inferred" && s.layout !== "method").forEach((s) => {
+  later.filter((s) => s.layout !== "inferred" && s.layout !== "method").forEach((s) => {
     assert.ok(!/inferred/i.test(JSON.stringify(s.tokens)), "observed slides carry no inferred content: " + s.tokens.title);
   });
   assert.match(slides.at(-1).tokens.body, /not purchase intent/);

@@ -92,8 +92,9 @@ var AtlasScoring = (function () {
         countries[j.country] = (countries[j.country] || 0) + 1;
         if (j.country === "IL") israel++; else abroad++;
       } else noCountry++;
-      if (c.exec) execRoles.push({ title: j.title, level: c.exec.level, area: c.exec.area, url: j.apply_url, job_id: j.id });
+      if (c.exec) execRoles.push({ title: j.title, level: c.exec.level, area: c.exec.area, url: j.apply_url, job_id: j.id, location: j.location });
     });
+    execRoles = groupRoles(execRoles);
 
     var verified = last ? /^([2-9]|\d{2,}) sources$/.test(last.verify_status || "") || last.verify_status === "confirmed in source" : false;
     return {
@@ -466,7 +467,35 @@ var AtlasScoring = (function () {
     return { ok: errors.length === 0, errors: errors };
   }
 
+  /** A job title compared without case or extra spaces. */
+  function normTitle(t) { return String(t === null || t === undefined ? "" : t).replace(/\s+/g, " ").trim().toLowerCase(); }
+  /** One key per role at a company: "VP Product Marketing" -> "vp-product-marketing". */
+  function roleKey(t) { return normTitle(t).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "role"; }
+
+  /**
+   * Postings with the same title at one company are one role: the postings stay (each is a real opening, often one
+   * per location), the role lists their locations. The first posting gives the link and id.
+   */
+  function groupRoles(roles) {
+    var out = [], byKey = {};
+    roles.forEach(function (r) {
+      var k = roleKey(r.title);
+      var loc = String(r.location === null || r.location === undefined ? "" : r.location).replace(/\s+/g, " ").trim();
+      var known = loc && !/^unspecified$/i.test(loc);
+      if (!byKey[k]) {
+        byKey[k] = { title: String(r.title).replace(/\s+/g, " ").trim(), level: r.level, area: r.area, url: r.url, job_id: r.job_id,
+          role_key: k, job_ids: [], locations: [] };
+        out.push(byKey[k]);
+      }
+      var g = byKey[k];
+      g.job_ids.push(r.job_id);
+      if (known && g.locations.indexOf(loc) === -1) g.locations.push(loc);
+    });
+    return out;
+  }
+
   return {
+    normTitle: normTitle, roleKey: roleKey, groupRoles: groupRoles,
     logNorm: logNorm, recency: recency, monthsBetween: monthsBetween, parseDate: parseDate,
     buildCompanyInputs: buildCompanyInputs, evalExpression: evalExpression, scoreGroups: scoreGroups, scoreCompany: scoreCompany, batchContext: batchContext, coverageLabel: coverageLabel,
     scoreBatch: scoreBatch, compareBatches: compareBatches, validateRules: validateRules, KNOWN_SIGNALS: KNOWN_SIGNALS,

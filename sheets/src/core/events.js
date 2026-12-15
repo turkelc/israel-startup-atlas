@@ -48,8 +48,9 @@ var AtlasEvents = (function () {
       });
       inp.exec_roles.forEach(function (r) {
         events.push({
-          event_id: "exec_role:" + c.company_id + ":" + r.job_id, company_id: c.company_id, event_type: "executive_role_open", event_date: day,
-          facts: { title: r.title, level: r.level, area: r.area, label: "Hiring for" },
+          // One event per role (same title = one role, its postings' locations listed), not per posting.
+          event_id: "exec_role:" + c.company_id + ":" + (r.role_key || S.roleKey(r.title)), company_id: c.company_id, event_type: "executive_role_open", event_date: day,
+          facts: { title: r.title, level: r.level, area: r.area, label: "Hiring for", locations: r.locations || [], postings: (r.job_ids || [r.job_id]).length },
           source_urls: [r.url].filter(Boolean),
           confidence: "Medium",
         });
