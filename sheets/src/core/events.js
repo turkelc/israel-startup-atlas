@@ -1,11 +1,13 @@
 /**
  * Growth Signals core: typed events (observed facts) for a batch. Plain JavaScript (Apps Script and Node).
  *   event = { event_id, company_id, event_type, event_date, facts, source_urls, confidence }
- * Types in Phase 1: funding, hiring_snapshot, executive_role_open. executive_appointment exists as a type but has
- * no data until Phase 1b (news extraction). A new type is a new event_type value and payload; nothing else changes.
+ * Types: funding, hiring_snapshot, executive_role_open, and the company events from the news (Phase 1b, Part C):
+ * executive_appointment, office_opening, hiring_plan, product_launch, partnership, company_acquisition, layoff.
+ * A company event is in a batch when it is one of the company's scoring inputs (verified, or approved in review).
  */
 var AtlasEvents = (function () {
-  var TYPES = ["funding", "hiring_snapshot", "executive_role_open", "executive_appointment"];
+  var COMPANY_EVENT_TYPES = ["executive_appointment", "office_opening", "hiring_plan", "product_launch", "partnership", "company_acquisition", "layoff"];
+  var TYPES = ["funding", "hiring_snapshot", "executive_role_open"].concat(COMPANY_EVENT_TYPES);
 
   function deps() {
     if (typeof require !== "undefined") return { Scoring: require("./scoring.js") };
@@ -36,6 +38,17 @@ var AtlasEvents = (function () {
     });
 
     batch.companies.forEach(function (c) {
+      (c.inputs.events || []).forEach(function (e) {
+        events.push({
+          event_id: "company_event:" + e.id, company_id: c.company_id, event_type: e.type, event_date: e.date,
+          facts: { text: e.text, function: e.function, partner: e.partner, verified_by: e.verified_by, atlas_event_id: e.id },
+          source_urls: [e.url].filter(Boolean),
+          confidence: e.verified_by === "review" ? "Medium" : "High",
+        });
+      });
+    });
+
+    batch.companies.forEach(function (c) {
       var inp = c.inputs;
       if (!inp.has_hiring_data) return;
       var day = String(batch.batch_date).slice(0, 10);
@@ -61,7 +74,7 @@ var AtlasEvents = (function () {
     return events;
   }
 
-  return { TYPES: TYPES, buildEvents: buildEvents };
+  return { TYPES: TYPES, COMPANY_EVENT_TYPES: COMPANY_EVENT_TYPES, buildEvents: buildEvents };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = AtlasEvents;

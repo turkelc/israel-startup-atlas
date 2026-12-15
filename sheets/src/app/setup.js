@@ -42,6 +42,7 @@ var PARAM_META = {
   tier3_min: [0, 100, "Tier 3 from this GTM score"],
   tier1_min_groups: [1, 10, "Tier 1 needs this many signal groups with a positive value"],
   tier1_recent_days: [1, 1000, "…and one of them dated within this many days"],
+  event_window_days: [1, 365, "A company event's points fade to 0 over this many days"],
 };
 
 var OVERVIEW_ROWS = [
@@ -134,10 +135,11 @@ function setupScoringRules_(ss, d) {
     sh.getRange(L.headerRow + 1, 8, g.length, 7).setValues(g.map(function (x) { return [x.id, x.label, x.signal, x.weight, x.signal, x.weight, ""]; }));
     var totalRow = L.headerRow + 1 + g.length + 1;
     sh.getRange(totalRow, 8).setValue("Total (must be 100)").setFontWeight("bold");
-    sh.getRange(totalRow, 11).setFormula("=SUM(K" + (L.headerRow + 1) + ":K" + (totalRow - 2) + ")");
-    sh.getRange(totalRow, 13).setFormula("=SUM(M" + (L.headerRow + 1) + ":M" + (totalRow - 2) + ")");
+    setGrowthTotals_(sh, totalRow);
     sh.setFrozenRows(L.headerRow);
     sh.autoResizeColumns(1, 14);
+  } else {
+    addEventDraftsScoring_(sh, d);
   }
   ss.setNamedRange("RULES_VERSION", sh.getRange(L.versionCell));
   ss.setNamedRange("DRAFT_REASON", sh.getRange(L.reasonCell));
@@ -147,6 +149,61 @@ function setupScoringRules_(ss, d) {
       .setAllowInvalid(false).setHelpText("A number between Min and Max").build());
   var gN = growthRowCount_(sh);
   sh.getRange(L.headerRow + 1, 11, gN, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireNumberBetween(0, 100).setAllowInvalid(false).build());
+}
+
+/** Total weights of the growth table, without the event adjustments (they are outside the 100). */
+function setGrowthTotals_(sh, totalRow) {
+  var first = LAYOUT.scoring.headerRow + 1, last = totalRow - 2;
+  sh.getRange(totalRow, 8).setValue("Total (must be 100)");
+  sh.getRange(totalRow, 9).setValue("event rows not counted");
+  sh.getRange(totalRow, 11).setFormula("=SUMIFS(K" + first + ":K" + last + ",J" + first + ":J" + last + ",\"<>event*\")");
+  sh.getRange(totalRow, 13).setFormula("=SUMIFS(M" + first + ":M" + last + ",L" + first + ":L" + last + ",\"<>event*\")");
+}
+
+/**
+ * On a sheet set up before company events (Part C): adds the new parameters and growth groups as Draft only
+ * (Active empty), so nothing changes until the analyst simulates and publishes them. Rows that exist are kept.
+ */
+function addEventDraftsScoring_(sh, d) {
+  var start = LAYOUT.scoring.headerRow + 1;
+  var n = paramRowCount_(sh);
+  var have = {};
+  sh.getRange(start, 1, n, 1).getValues().forEach(function (r) { have[String(r[0])] = true; });
+  var newParams = Object.keys(d.params).filter(function (k) { return !have[k]; });
+  if (newParams.length) {
+    sh.getRange(start + n, 1, newParams.length, 6).setValues(newParams.map(function (k) {
+      var m = PARAM_META[k] || [null, null, ""];
+      return [k, d.params[k], "", m[0], m[1], m[2]];
+    }));
+  }
+  var g = growthRowCount_(sh);
+  var ids = {};
+  sh.getRange(start, 8, g, 1).getValues().forEach(function (r) { ids[String(r[0])] = true; });
+  var add = d.groups.growth.filter(function (x) { return !ids[x.id]; });
+  if (add.length) {
+    // Only the growth table's cells move down (columns H–N), never the parameters beside it.
+    sh.getRange(start + g, 8, add.length, 7).insertCells(SpreadsheetApp.Dimension.ROWS);
+    sh.getRange(start + g, 8, add.length, 7).setValues(add.map(function (x) { return [x.id, x.label, x.signal, x.weight, "", "", "Company event (Part C): Draft only until published"]; }));
+  }
+  var vals = sh.getRange(start, 8, Math.max(1, sh.getLastRow() - start + 1), 1).getValues();
+  for (var i = 0; i < vals.length; i++) {
+    if (String(vals[i][0]).indexOf("Total") === 0) { setGrowthTotals_(sh, start + i); break; }
+  }
+  return newParams.length + add.length;
+}
+
+/** Same for the Product Fit tab: new event groups appended as Draft-only rows. */
+function addEventDraftsProductFit_(sh, d) {
+  var have = {};
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function (r) { have[r[0] + "/" + r[1]] = true; });
+  var rows = [];
+  Object.keys(d.groups).filter(function (k) { return k !== "growth"; }).forEach(function (k) {
+    d.groups[k].forEach(function (g) {
+      if (!have[k + "/" + g.id]) rows.push([k, g.id, g.label, g.signal, g.weight, "", "", "Company event (Part C): Draft only until published"]);
+    });
+  });
+  if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+  return rows.length;
 }
 
 function paramRowCount_(sh) {
@@ -177,6 +234,8 @@ function setupProductFit_(ss, d) {
     sh.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
     sh.setFrozenRows(1);
     sh.autoResizeColumns(1, 8);
+  } else {
+    addEventDraftsProductFit_(sh, d);
   }
   var last = Math.max(2, sh.getLastRow());
   sh.getRange(2, 1, last - 1, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInRange(ss.getRangeByName("LIST_SCORES"), true).build());

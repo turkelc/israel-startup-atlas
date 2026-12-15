@@ -40,6 +40,40 @@ const FEEDS: FeedConfig[] = [
     name: "Google News (Israeli Seed / Series)",
     url: "https://news.google.com/rss/search?q=Israeli+%22Series+A%22+OR+%22Series+B%22+OR+%22Seed+round%22+when:14d&hl=en-US&gl=US&ceid=US:en",
   },
+  // Company events (Growth Signals Phase 1b): appointments, offices, hiring plans, launches, partnerships, the
+  // company's own acquisitions and layoffs. Only events of companies already in the Atlas are kept (company-events.ts).
+  {
+    name: "Google News (events: appointments)",
+    url: "https://news.google.com/rss/search?q=Israeli+%28appoints+OR+names+OR+hires%29+%28CEO+OR+CTO+OR+CMO+OR+CFO+OR+CHRO+OR+%22VP%22+OR+chief%29+when%3A7d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
+    name: "Google News (events: offices)",
+    url: "https://news.google.com/rss/search?q=Israeli+%28%22opens+office%22+OR+%22new+office%22+OR+%22expands+to%22+OR+%22expansion+into%22+OR+headquarters%29+when%3A7d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
+    name: "Google News (events: hiring plans)",
+    url: "https://news.google.com/rss/search?q=Israeli+%28%22plans+to+hire%22+OR+%22will+hire%22+OR+%22to+recruit%22+OR+%22double+its+workforce%22%29+when%3A7d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
+    name: "Google News (events: launches)",
+    url: "https://news.google.com/rss/search?q=Israeli+startup+%28launches+OR+unveils+OR+introduces%29+when%3A7d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
+    name: "Google News (events: partnerships)",
+    url: "https://news.google.com/rss/search?q=Israeli+%28%22partners+with%22+OR+partnership+OR+%22teams+up%22+OR+integration%29+%28AWS+OR+Google+OR+Microsoft+OR+Nvidia+OR+Meta+OR+startup%29+when%3A7d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
+    name: "Google News (events: acquisitions by Israeli companies)",
+    url: "https://news.google.com/rss/search?q=Israeli+company+acquires+when%3A7d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
+    name: "Google News (events: layoffs)",
+    url: "https://news.google.com/rss/search?q=Israeli+%28layoffs+OR+%22lays+off%22+OR+%22job+cuts%22%29+tech+when%3A7d&hl=en-US&gl=US&ceid=US:en",
+  },
+  {
+    name: "Google News (events: Geektime)",
+    url: "https://news.google.com/rss/search?q=site%3Ageektime.com+when%3A7d&hl=en-US&gl=US&ceid=US:en",
+  },
   {
     name: "Globes Tech RSS",
     url: "https://www.globes.co.il/webservice/rss/rssfeeder.asmx/FeederNode?iID=594",

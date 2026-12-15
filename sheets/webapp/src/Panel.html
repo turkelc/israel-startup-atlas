@@ -157,7 +157,7 @@
         });
         function update() {
           var t = total();
-          var w = state.weights[state.type], shares = X.effectiveShares(w);
+          var w = state.weights[state.type], shares = X.effectiveShares(w, X.adjustmentsOf(rules, state.type));
           Object.keys(w).forEach(function (id) { var v = $("v-" + id); if (v) v.textContent = X.weightText(w[id], shares[id]); });
           $("total").textContent = t;
           $("total-note").textContent = t === 0 ? "(set at least one weight)" : "";

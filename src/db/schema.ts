@@ -4,6 +4,7 @@ import {
   integer,
   real,
   uniqueIndex,
+  primaryKey,
 } from "drizzle-orm/sqlite-core";
 
 export const companies = sqliteTable("companies", {
@@ -349,3 +350,38 @@ export const accountBriefs = sqliteTable("account_briefs", {
   brief: text("brief").notNull(), // JSON
   facts: text("facts").notNull(), // JSON
 });
+
+// Company events from the news (Growth Signals Phase 1b). DDL: src/db/events-ddl.ts.
+export const companyEvents = sqliteTable("company_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  companyId: integer("company_id").notNull().references(() => companies.id),
+  eventType: text("event_type").notNull(),
+  dedupeKey: text("dedupe_key").notNull(),
+  eventDate: text("event_date").notNull(),
+  details: text("details").notNull(), // JSON: person, title, function, country, city, partner, product, headcount, acquired
+  status: text("status").notNull(), // verified | needs_review | expired | rejected
+  verifiedBy: text("verified_by"), // source | search | review
+  reviewReason: text("review_reason"),
+  reviewBatchId: text("review_batch_id"),
+  verifiedAt: text("verified_at"),
+  origin: text("origin").notNull().default("news"),
+  checks: integer("checks").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const companyEventSources = sqliteTable(
+  "company_event_sources",
+  {
+    eventId: integer("event_id").notNull().references(() => companyEvents.id),
+    url: text("url").notNull(),
+    title: text("title"),
+    outlet: text("outlet"),
+    publishedAt: text("published_at"),
+    quote: text("quote"),
+    verbatim: integer("verbatim").notNull().default(0),
+    foundBy: text("found_by").notNull().default("news"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.url] })]
+);

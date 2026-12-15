@@ -20,6 +20,7 @@ import { CompanySyncJobsButton } from "@/components/CompanySyncJobsButton";
 import { AutoSyncWatcher } from "@/components/AutoSyncWatcher";
 import { issueFormTemplate, issueFormUrl } from "@/lib/issue-form";
 import { roundupLabel } from "@/lib/roundup";
+import { RecentEvents } from "@/components/RecentEvents";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +33,7 @@ export default async function CompanyProfilePage({
   const profile = await getCompanyProfile(slug);
   if (!profile) notFound();
 
-  const { company, rounds, investors, acquisitions, jobs, signals } = profile;
+  const { company, rounds, investors, acquisitions, jobs, signals, events } = profile;
   // Shut-down companies are not in the Growth Signals population, so the form handler could not match them.
   const issueUrl = company.status === "Shut Down" ? null : issueFormUrl(issueFormTemplate(), company.id, company.name);
 
@@ -375,6 +376,8 @@ export default async function CompanyProfilePage({
           )}
         </div>
       </div>
+
+      <RecentEvents events={events} />
 
       {/* Open Jobs Section */}
       <div

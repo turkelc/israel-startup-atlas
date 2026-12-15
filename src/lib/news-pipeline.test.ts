@@ -36,6 +36,23 @@ test("extraction queue: newest first, no-deal headlines closed for free, at most
   assert.equal(q.waiting, 1, "the oldest waits for the next night");
 });
 
+test("extraction queue: event headlines go to the model only when they name an Atlas company, after the deals, at most 45", async () => {
+  const { extractionQueue, MAX_EVENT_CANDIDATES, PROMPT } = await import("./news-extract");
+  assert.equal(MAX_EVENT_CANDIDATES, 45, "at most 3 extra model calls a run");
+  const s = (id: number, title: string, matchedCompanyId: number | null) => ({ id, title, summary: null, publishedAt: `2026-12-${10 + id}T10:00:00.000Z`, matchedCompanyId });
+  const q = extractionQueue([
+    s(1, "Wiz appoints Dana Levi as CMO", 7),
+    s(2, "Someone appoints a new CMO", null),
+    s(3, "Acme raises $10 million", null),
+    s(4, "Wiz: the state of cloud security", 7),
+  ], 90, 1);
+  assert.deepEqual(q.candidates.map((x) => x.id), [3, 1], "deals first, then events of Atlas companies");
+  assert.deepEqual(q.closed.map((x) => x.id).sort(), [2, 4], "no Atlas company or no event words: closed without a call");
+  const p = PROMPT("0. [2026-12-14] [CTech] Wiz appoints Dana Levi as CMO");
+  assert.match(p, /Company events: also return an object/);
+  assert.match(p, /Copy every value word for word/);
+});
+
 test("the model sees the outlet; Israeli outlets' deals come back even when the headline does not say Israeli", async () => {
   const { headlineLine, PROMPT } = await import("./news-extract");
   const line = headlineLine({ title: "ShopperAI raises $9 million to bring AI into physical supermarkets", summary: null, publishedAt: "2026-12-14T15:54:00.000Z", source: "CTech" }, 0);
@@ -143,7 +160,7 @@ test("workflow: quick and full modes, one at a time, full skipped when today's s
   const quick = n.slice(n.indexOf('if (MODE === "quick")'), n.indexOf("} else {"));
   assert.deepEqual([...quick.matchAll(/step\("(\w+)"/g)].map((m) => m[1]), ["news", "extraction", "enrich", "verify"]);
   const full = n.slice(n.indexOf("} else {"), n.indexOf('recordStep("record"'));
-  assert.deepEqual([...full.matchAll(/step\("(\w+)"/g)].map((m) => m[1]), ["origin", "overrides", "logos", "websites", "history", "boards", "jobs", "quality"]);
+  assert.deepEqual([...full.matchAll(/step\("(\w+)"/g)].map((m) => m[1]), ["origin", "events", "overrides", "logos", "websites", "history", "boards", "jobs", "quality"]);
 });
 
 test("a website check keeps the news evidence and replaces only an earlier site's", async () => {

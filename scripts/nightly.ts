@@ -88,7 +88,7 @@ async function recordStep(id: string, name: string, fn: () => Promise<unknown>) 
   console.log(`Mode: ${MODE}`);
   if (MODE === "quick") {
     await step("news", "news feeds", () => syncNewsFeeds(), 180);
-    await step("extraction", "deals from news", () => extractPendingSignals(), 180);
+    await step("extraction", "deals and company events from news", () => extractPendingSignals(), 180);
     await step("enrich", "new companies: websites, logos, career boards", () => enrichPending(10), 120);
     // No 90 s pauses here: when Google News throttles, the rest waits for the next run.
     const verifyEnd = Math.min(Date.now() + 150_000, DEADLINE ? DEADLINE - RECORD_RESERVE_MS - 20_000 : Infinity);
@@ -98,6 +98,10 @@ async function recordStep(id: string, name: string, fn: () => Promise<unknown>) 
       const { verifyNewCompanyOrigins } = await import("../src/lib/origin-verify");
       return verifyNewCompanyOrigins();
     });
+    await step("events", "verification of company events (publisher pages, no Gemini; 14-day expiry)", async () => {
+      const { verifyPendingEvents } = await import("../src/lib/company-events");
+      return verifyPendingEvents();
+    }, 300);
     await step("overrides", "website corrections", () => applyWebsiteOverrides());
     await step("logos", "missing logos", () => backfillLogos());
     await step("websites", "unverified websites", () => retryWebsites(15));

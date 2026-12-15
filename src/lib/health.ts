@@ -10,6 +10,7 @@ import { db } from "@/db";
 import { companies, syncLogs } from "@/db/schema";
 import { hiddenNewCompanies } from "./origin-verify";
 import { geminiHealth } from "./gemini-budget";
+import { eventStatusCounts } from "./company-events";
 
 export const HEALTH_SCHEMA_VERSION = 1;
 
@@ -103,5 +104,8 @@ export async function buildHealth(now = new Date()) {
     hidden_review: { pending_count: pending.length, ...(await hiddenNewCompanies(25)) },
     // Spend, limits and errors (status and a short summary only; never a key, a URL or a request).
     gemini: await geminiHealth(now),
+    // Counts only (null before the company-events migration). The Review Queue is optional: the weekly report shows
+    // how many wait; unreviewed ones expire after 14 days.
+    company_events: await eventStatusCounts(),
   };
 }

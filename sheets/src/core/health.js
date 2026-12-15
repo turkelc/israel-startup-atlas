@@ -214,9 +214,17 @@ var AtlasHealth = (function () {
     return { subject: subject, body: lines.join("\n") };
   }
 
-  /** For the owner's weekly report email: the hidden lists, or "" when there are none. */
+  /**
+   * For the owner's weekly report email: the hidden lists, and how many company events wait in the optional Review
+   * Queue (the count only; unreviewed ones expire after 14 days). "" when there is nothing to say.
+   */
   function weeklyHiddenText(health) {
     var lines = hiddenSections(health, []);
+    var ev = health && health.company_events;
+    if (ev && ev.needs_review > 0) {
+      if (lines.length) lines.push("");
+      lines.push("Company events waiting in the Review Queue (optional): " + ev.needs_review + ". Unreviewed ones expire after 14 days.");
+    }
     return lines.length ? "\n\n" + lines.join("\n") : "";
   }
 

@@ -16,6 +16,7 @@ import { ingestEvent, type DealEvent } from "./ingest";
 import { israeliEvidenceFound, NOT_ISRAELI_IN_SOURCE } from "./company-guards";
 import { SECTORS as TAXONOMY } from "./sectors";
 import { outletEvidence, trustedIsraeliOutlet } from "./outlets";
+import { cleanDetails, EVENT_HINT, EVENT_TYPES, FUNCTIONS, matchCompany, recordNewsEvent, type EventType } from "./company-events";
 
 const SECTORS = [...TAXONOMY]; // one list for the whole app (src/lib/sectors.ts)
 
@@ -37,6 +38,18 @@ interface Extracted {
   description?: string;
   sector?: string;
   israeli_evidence?: string | null;
+  // company event (Growth Signals Phase 1b): at most one per headline
+  event_type?: EventType | "none" | null;
+  event_company?: string | null;
+  person?: string | null;
+  title?: string | null;
+  function?: string | null;
+  country?: string | null;
+  city?: string | null;
+  partner?: string | null;
+  product?: string | null;
+  headcount?: string | null;
+  acquired?: string | null;
 }
 
 const SCHEMA = {
@@ -58,6 +71,17 @@ const SCHEMA = {
       description: { type: "STRING" },
       sector: { type: "STRING", enum: SECTORS },
       israeli_evidence: { type: "STRING", nullable: true },
+      event_type: { type: "STRING", enum: [...EVENT_TYPES, "none"] },
+      event_company: { type: "STRING", nullable: true },
+      person: { type: "STRING", nullable: true },
+      title: { type: "STRING", nullable: true },
+      function: { type: "STRING", enum: FUNCTIONS, nullable: true },
+      country: { type: "STRING", nullable: true },
+      city: { type: "STRING", nullable: true },
+      partner: { type: "STRING", nullable: true },
+      product: { type: "STRING", nullable: true },
+      headcount: { type: "STRING", nullable: true },
+      acquired: { type: "STRING", nullable: true },
     },
     required: ["i", "is_deal", "kind", "company"],
   },
@@ -75,6 +99,16 @@ Amounts, valuations and totals are in millions of USD as numbers (1.2 billion ->
 "round": Pre-Seed, Seed, Series A..H, Growth, Extension, or null. Put lead investors in lead_investors and the rest in investors.
 ${TOTAL_IS_NOT_A_ROUND} Put the total in total_raised_musd. If the text states only a total and names no round, set amount_musd and round to null and put the total in total_raised_musd.
 "description": what the company does, under 12 words. "i" is the headline index "sector": HR and commerce software count as "SaaS & Productivity"; use "Other" only when no sector fits.
+
+Company events: also return an object (with is_deal=false when it is not a deal) for a headline that reports one of these about a named Israeli tech company, and set event_type; otherwise event_type="none".
+- "executive_appointment": a person appointed or hired as an executive (C-level, VP, head of, general manager). person, title (as written), function (the closest of the listed functions).
+- "office_opening": the company opens an office or enters a country or city. country and/or city as written.
+- "hiring_plan": the company plans to hire a stated number of people. headcount as written (e.g. "200 employees").
+- "product_launch": the company launches or unveils a named product. product as written.
+- "partnership": the company partners with a named company. partner as written.
+- "company_acquisition": the company buys another company. acquired = the bought company as written (the deal itself, if it is one, still goes in the deal fields as usual).
+- "layoff": the company lays off or cuts staff. headcount if stated.
+"event_company" is that company's name as written in the headline. Copy every value word for word from the headline or summary; null when it is not stated. A rumour, plan to consider, or opinion is not an event.
 
 Headlines:
 ${list}`;
@@ -103,18 +137,26 @@ export function newCompanyVisibility(
 export const MAX_CANDIDATES = 90;
 const BATCH = 15;
 
-type Queued = { id: number; title: string; summary: string | null; publishedAt: string };
+type Queued = { id: number; title: string; summary: string | null; publishedAt: string; matchedCompanyId?: number | null };
+
+/** Extra headlines a run sends for company events only (no deal words, an Atlas company named): at most 3 calls, no grounding, counted by the Gemini budget (non-essential). */
+export const MAX_EVENT_CANDIDATES = 45;
 
 /**
  * The extraction queue: newest headline first, so a new round is never stuck behind an old backlog.
  * Headlines without deal words are closed without a model call (closed); the rest wait for the model, at most
- * MAX_CANDIDATES a night (candidates), and older ones stay pending for the next night.
+ * MAX_CANDIDATES a night (candidates), and older ones stay pending for the next night. A headline without deal words
+ * that names an Atlas company (matched when it was fetched) and has event words goes to the model for its event,
+ * at most MAX_EVENT_CANDIDATES a run, after the deals.
  */
-export function extractionQueue<T extends Queued>(pending: T[], max = MAX_CANDIDATES) {
+export function extractionQueue<T extends Queued>(pending: T[], max = MAX_CANDIDATES, maxEvents = MAX_EVENT_CANDIDATES) {
   const sorted = [...pending].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || b.id - a.id);
-  const closed = sorted.filter((s) => !DEAL_HINT.test(`${s.title} ${s.summary ?? ""}`));
-  const deals = sorted.filter((s) => DEAL_HINT.test(`${s.title} ${s.summary ?? ""}`));
-  return { closed, candidates: deals.slice(0, max), waiting: deals.length - Math.min(deals.length, max) };
+  const text = (s: T) => `${s.title} ${s.summary ?? ""}`;
+  const deals = sorted.filter((s) => DEAL_HINT.test(text(s)));
+  const events = sorted.filter((s) => !DEAL_HINT.test(text(s)) && s.matchedCompanyId && EVENT_HINT.test(text(s)));
+  const closed = sorted.filter((s) => !deals.includes(s) && !events.includes(s));
+  const waiting = Math.max(0, deals.length - max) + Math.max(0, events.length - maxEvents);
+  return { closed, candidates: [...deals.slice(0, max), ...events.slice(0, maxEvents)], waiting };
 }
 
 /** One headline as the model sees it: index, date, outlet, title and the start of the summary. */
@@ -128,12 +170,13 @@ export async function extractPendingSignals(max = MAX_CANDIDATES) {
   if (!hasGemini()) return { status: "skipped", reason: "GEMINI_API_KEY not set", events: 0 };
   const pending = await db.select().from(newsSignals).where(isNull(newsSignals.extractedAt));
   const now = new Date().toISOString();
+  const atlas = await db.select({ id: companies.id, slug: companies.slug, name: companies.name, hiddenReason: companies.hiddenReason }).from(companies);
 
   // Headlines with no deal words are closed without a model call; the rest go newest first.
   const { closed, candidates, waiting } = extractionQueue(pending, max);
   for (const s of closed) await db.update(newsSignals).set({ extractedAt: now, signalType: "Ecosystem" }).where(eq(newsSignals.id, s.id));
 
-  let events = 0, created = 0, errors = 0, batches = 0;
+  let events = 0, created = 0, errors = 0, batches = 0, companyEvents = 0;
   for (let i = 0; i < candidates.length; i += BATCH) {
     const batch = candidates.slice(i, i + BATCH);
     batches++;
@@ -142,17 +185,38 @@ export async function extractPendingSignals(max = MAX_CANDIDATES) {
       out = await geminiJson<Extracted[]>(
         PROMPT(batch.map((s, k) => headlineLine(s, k)).join("\n")),
         SCHEMA,
-        { step: "extraction", essential: true }
+        // Deals keep the budget's reserved share; a batch of company events only does not (it stops at 75%).
+        { step: "extraction", essential: batch.some((s) => DEAL_HINT.test(`${s.title} ${s.summary ?? ""}`)) }
       );
     } catch {
       errors++;
       continue; // stays pending, retried next run
     }
     const byIndex = new Map(out.filter((d) => d.is_deal && d.company).map((d) => [d.i, d]));
+    const eventByIndex = new Map(out.filter((d) => d.event_type && d.event_type !== "none" && d.event_company).map((d) => [d.i, d]));
     for (let k = 0; k < batch.length; k++) {
       const s = batch[k];
       const d = byIndex.get(k);
       let matched: number | null = s.matchedCompanyId;
+      // A company event, only for a company already in the Atlas (never creates one).
+      const e = eventByIndex.get(k);
+      let eventRecorded = false;
+      if (e) {
+        const text = `${s.title} ${s.summary ?? ""}`;
+        const c = matchCompany(e.event_company, text, atlas);
+        if (c) {
+          const r = await recordNewsEvent({
+            companyId: c.id, companyName: c.name, type: e.event_type as EventType, details: cleanDetails(e as unknown as Record<string, unknown>),
+            eventDate: s.publishedAt.slice(0, 10),
+            source: { url: s.url, title: s.title, outlet: s.source, publishedAt: s.publishedAt, text },
+          });
+          if (r.status !== "skipped") {
+            companyEvents++;
+            eventRecorded = true;
+            matched = matched ?? c.id;
+          }
+        }
+      }
       if (d) {
         // A total stored as the round's amount is replaced by the round the same text names inside it.
         const fig = separateTotal(
@@ -191,7 +255,7 @@ export async function extractPendingSignals(max = MAX_CANDIDATES) {
         .update(newsSignals)
         .set({
           extractedAt: now,
-          signalType: d ? (d.kind === "acquisition" ? "Acquisition" : d.kind === "ipo" ? "IPO" : "Funding") : "Ecosystem",
+          signalType: d ? (d.kind === "acquisition" ? "Acquisition" : d.kind === "ipo" ? "IPO" : "Funding") : eventRecorded ? "Company event" : "Ecosystem",
           matchedCompanyId: matched,
           detectedAmountUsd: d ? M(d.amount_musd) : null,
         })
@@ -203,11 +267,11 @@ export async function extractPendingSignals(max = MAX_CANDIDATES) {
     syncType: "deal_extraction",
     status: errors ? "partial" : "success",
     itemsProcessed: events,
-    message: `Extracted ${events} deal events from ${candidates.length} candidate headlines (${created} new companies` +
+    message: `Extracted ${events} deal events and ${companyEvents} company events from ${candidates.length} candidate headlines (${created} new companies` +
       `${errors ? `, ${errors} of ${batches} model calls failed` : ""}${waiting ? `, ${waiting} left for the next run` : ""}).`,
     createdAt: now,
   });
   // Every model call failed: the step failed (the headlines stay pending). Some failed: partial.
   const status = batches > 0 && errors === batches ? "error" : errors ? "partial" : "success";
-  return { status, events, created, candidates: candidates.length, waiting, failedCalls: errors };
+  return { status, events, companyEvents, created, candidates: candidates.length, waiting, failedCalls: errors };
 }

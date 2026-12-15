@@ -52,7 +52,7 @@ test("buildSignalsSource: visible companies only, consistent counts, stable keys
   assert.equal(src.schema_version, SIGNALS_SCHEMA_VERSION);
   assert.equal(src.archive_available, true);
   assert.deepEqual(src.companies.map((c) => c.slug), ["acme", "quiet"], "hidden companies are left out");
-  assert.deepEqual(src.counts, { companies: 2, rounds: 1, jobs: 2 });
+  assert.deepEqual(src.counts, { companies: 2, rounds: 1, jobs: 2, company_events: 0 });
   assert.equal(src.rounds.length, src.counts.rounds);
   assert.ok(src.rounds.every((r) => r.company_id !== 2) && src.jobs.every((j) => j.company_id !== 2));
 

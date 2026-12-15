@@ -15,6 +15,7 @@ import { jobCountry } from "./geo";
 import { jobKey } from "./job-history";
 import { visibleJobs } from "./job-count";
 import { isPlaceholderCompanyName } from "./company-guards";
+import { eventsForSignals, type EventView } from "./company-events";
 
 export const SIGNALS_SCHEMA_VERSION = 1;
 export const STALE_AFTER_DAYS = 3;
@@ -50,7 +51,7 @@ export interface SignalsSource {
   generated_at: string;
   data_as_of: { jobs_synced_at: string | null; funding_updated_at: string | null };
   archive_available: boolean;
-  counts: { companies: number; rounds: number; jobs: number };
+  counts: { companies: number; rounds: number; jobs: number; company_events: number };
   companies: {
     id: number; slug: string; name: string; sector: string; tagline: string; status: string; hq_city: string;
     total_funding_usd: number; last_round_type: string | null; last_round_date: string | null; stage: string;
@@ -64,6 +65,11 @@ export interface SignalsSource {
     id: number; company_id: number; job_key: string; external_id: string; title: string; department: string | null;
     location: string; country: string | null; is_israel: boolean; source: string; apply_url: string;
     posted_at: string | null; first_seen_at: string | null;
+  }[];
+  /** Company events of the last 120 days: verified, and needs_review (approved in the sheet's Review Queue or not used). */
+  company_events: {
+    id: number; company_id: number; event_type: string; event_date: string; text: string; details: Record<string, unknown>;
+    status: string; verified_by: string | null; sources: { url: string; outlet: string | null }[];
   }[];
   hash: string;
 }
@@ -106,6 +112,14 @@ export async function buildSignalsSource(now = new Date()): Promise<SignalsSourc
 
   const jobs = visibleJobs(await db.select().from(jobPostings), ids).sort((a, b) => a.id - b.id);
 
+  // The events table exists only after the company-events migration; without it there are no events.
+  let events: EventView[] = [];
+  try {
+    events = (await eventsForSignals(now)).filter((e) => ids.has(e.company_id));
+  } catch {
+    events = [];
+  }
+
   const body = {
     companies: visible.map((c) => {
       const s = statusBy.get(c.id);
@@ -129,6 +143,11 @@ export async function buildSignalsSource(now = new Date()): Promise<SignalsSourc
       department: j.department, location: j.location, country: jobCountry(j.location), is_israel: j.isIsrael === 1,
       source: j.atsProvider, apply_url: j.applyUrl, posted_at: j.postedAt, first_seen_at: j.firstSeenAt,
     })),
+    company_events: events.map((e) => ({
+      id: e.id, company_id: e.company_id, event_type: e.event_type, event_date: e.event_date, text: e.text,
+      details: e.details as Record<string, unknown>, status: e.status, verified_by: e.verified_by,
+      sources: e.sources.map((x) => ({ url: x.url, outlet: x.outlet })),
+    })),
   };
 
   const lastJobsLog = (await db.select().from(syncLogs).where(eq(syncLogs.syncType, "ats_jobs"))).map((l) => l.createdAt);
@@ -140,7 +159,7 @@ export async function buildSignalsSource(now = new Date()): Promise<SignalsSourc
       funding_updated_at: maxOf(rounds.map((r) => r.verifiedAt ?? r.createdAt)),
     },
     archive_available: archiveAvailable,
-    counts: { companies: body.companies.length, rounds: body.rounds.length, jobs: body.jobs.length },
+    counts: { companies: body.companies.length, rounds: body.rounds.length, jobs: body.jobs.length, company_events: body.company_events.length },
     ...body,
     hash: createHash("sha256").update(JSON.stringify(body)).digest("hex"),
   };

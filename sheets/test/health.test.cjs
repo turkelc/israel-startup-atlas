@@ -69,6 +69,10 @@ test("hidden companies: both lists, mailed once when new; a quiet morning stays 
   assert.equal(A.mailText(["x."], h, []).subject, "Atlas health: 1 problem");
   assert.match(A.weeklyHiddenText(h), /^\n\nHidden: reported by an Israeli outlet/);
   assert.equal(A.weeklyHiddenText(health()), "");
+  const ev = { ...health(), company_events: { verified: 12, needs_review: 3, expired: 1 } };
+  assert.equal(A.weeklyHiddenText(ev), "\n\nCompany events waiting in the Review Queue (optional): 3. Unreviewed ones expire after 14 days.");
+  assert.equal(A.weeklyHiddenText({ ...health(), company_events: { verified: 1, needs_review: 0, expired: 0 } }), "", "nothing to review: no line");
+  assert.equal(A.weeklyHiddenText({ ...health(), company_events: null }), "", "before the migration: no line");
 });
 
 test("dispatch: the workflow on main in one mode, the token only in the Authorization header", () => {

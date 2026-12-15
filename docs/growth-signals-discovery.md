@@ -777,3 +777,121 @@ All nine earlier open questions were decided on 13 Dec 2026; see "Decisions" at 
 Sources for quotas and prices: [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas),
 [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing),
 [Gemini 3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite).
+
+# Part C. Phase 1b: company events from the news
+
+Status: implemented on branch `company-events` (PR A). Approved by Cem on 16 Dec 2026 with three changes, all
+included below: unverified events expire after 14 days (16 Dec 2026, after the Gemini balance ran out: **no
+grounded search for events at all**; the first draft used one);
+events approved in the sheet reach the Atlas with the next release and show as verified, marked "approved in
+review"; and this part of the plan. PR B (Phase 2) follows in early January 2027.
+
+## 21. What an event is
+
+A dated fact about a company **already in the Atlas** (visible), reported in a news article. A headline never
+creates a company here. Types:
+
+| Type | Key facts (word for word in a source) | Dedupe key |
+|---|---|---|
+| `executive_appointment` | person, title (function from the 11 functions) | person |
+| `office_opening` | country or city | country, else city |
+| `hiring_plan` | headcount ("200 employees") | one per company in 30 days |
+| `product_launch` | product | product |
+| `partnership` | partner | partner (normalized name) |
+| `company_acquisition` | acquired company (the Atlas company is the buyer) | acquired company |
+| `layoff` (negative) | a layoff phrase | one per company in 30 days |
+
+Every key fact, and the company's name, must appear word for word (after normalizing case, quotes, dashes and
+spaces) in the headline or summary for the event to be `verified` (verified_by `source`). Otherwise it is
+`needs_review`. A paraphrase ("CMO" for "Chief Marketing Officer") is not a match: nothing is guessed.
+
+**One event, several sources.** Same company, type and dedupe key with event dates at most 30 days apart → one
+event; each article is a row in `company_event_sources` (primary key event + URL, so a URL is never added twice).
+A later source with the facts word for word upgrades a `needs_review` event to `verified`.
+
+## 22. Pipeline
+
+- **Feeds** (`news-sync.ts`): 8 Google News queries for events (appointments, offices, hiring plans, launches,
+  partnerships, acquisitions by Israeli companies, layoffs, Geektime), each `when:7d`, newest first.
+- **Extraction** (`news-extract.ts`): the same flash-lite call that reads deal headlines also returns at most one
+  event per headline (`event_type`, `event_company` and the fields above). Candidates: deal words as before (at
+  most 90 a run), plus headlines with event words that already matched an Atlas company when fetched (at most 45
+  a run, after the deals). `matchCompany` accepts only a single visible Atlas company whose name is in the text.
+- **Full run, step `events`** (`verifyPendingEvents`, before `overrides`; no Gemini):
+  1. `needs_review` events older than 14 days become `expired` (kept, never shown or scored).
+  2. Each remaining event's publisher pages (non-Google links) are read, at most 40 a run, 10 s each, no model
+     call. Every key fact on the page → `verified` (verified_by `source`).
+  3. No grounded search and no model call. An event with only Google News links waits for a publisher's source
+     (a later headline), the Review Queue, or expiry.
+  4. At most two checks per event; then it waits for the Review Queue or expires.
+- **Review Queue (optional)**: each `needs_review` event is added once as a Pending row (type `company_event`,
+  ref = the Atlas event id, with its links) by Recalculate scores. QA never waits for it. Approve only when the
+  article states the event. The weekly owner email shows only the count waiting (`/api/health`
+  `company_events.needs_review`); nobody has to look at it for the system to run.
+
+## 23. Scores: adjustments, not weighted groups
+
+A group whose signal is `event:<type>[:filter]` adds `weight × value` points; `event_penalty:<type>` subtracts
+them. They are outside the 100-weight sum, the renormalization and coverage, so a company without events keeps
+exactly its previous score. Final score = clamp(base + bonus − penalty, 0, 100); a score that is null for lack of
+data stays null. `value = 1 − age / event_window_days` for the newest matching event (param, default 90 days),
+0 when none. Filter: functions joined by `+` for appointments, otherwise a `|` pattern on the partner or the event
+text. `validateRules` knows the types, checks the functions, caps an adjustment at 30 points and forbids `OR`.
+
+Default rules (sheet rows; analysts change them in Draft):
+
+| Score | Event groups (weight) |
+|---|---|
+| Growth | layoff penalty 10 |
+| Digital Advertising | CMO / VP Marketing appointment 8, product launch 5, ads/commerce partnership 5, new office 5, layoff penalty 10 |
+| Cloud Infrastructure | CTO / VP Eng (Engineering + Data & AI) appointment 8, cloud partnership (AWS, Google Cloud, Microsoft, Azure, Oracle, NVIDIA, Snowflake, Databricks) 6, company acquisition 6, new office 5, layoff penalty 10 |
+| Recruitment | CHRO / VP People appointment 8, hiring plan 10, new office 5, layoff penalty 10 |
+
+On an existing sheet, Set up sheet adds these rows (and `event_window_days`) to **Draft only**: Active stays
+empty, so nothing changes until the analyst runs the simulation and publishes. The growth total formula ignores
+`event*` rows. The web app panel shows an event group as "+8 pts" / "−10 pts" instead of a share.
+
+**Site and score stay consistent.** Only verified events, and `needs_review` / `expired` events approved in the
+Review Queue, are scoring inputs (`inputs.events`, stored with the batch). Recalculate scores fixes the approved
+set for the batch (`BATCH_APPROVED_EVENTS`), so the release, the briefs and the QA all score the same events. The
+importer checks each event in the inputs against `company_events` (same company and type; verified, or approved in
+review) and, in the same transaction, marks approved ones `verified` with verified_by `review` and the batch id.
+From then on the company page, `/signals` and the next export show it as verified, marked "Approved in review".
+
+## 24. Where events show
+
+- Company page: "Recent events" (verified, last 12 months), each with its sources and "✓ Verified in source" or
+  "Approved in review".
+- `/signals`: observed facts of the live batch (`signal_events`, type = the event type) with source links; the
+  layoff penalty appears in the growth breakdown.
+- Weekly digest and Slides: "This week's company events" (verified in the week, dated within 30 days of its
+  end), grouped by type, each with its source; left out when empty. `/api/digest/weekly` gets an additive
+  `company_events` field (public data only).
+
+## 25. Budgets
+
+| Item | Per run | Per month |
+|---|---|---|
+| Extraction (flash-lite) | +up to 3 calls per quick run (45 headlines) | ≤ 270 extra calls |
+| Grounded searches, events | none | 0 |
+| Actions minutes | full run + up to ~7 min only in the worst case (40 pages × 10 s); usually seconds | unchanged cap: timeouts 10 / 35 min, 1,980 a month |
+
+The earlier assumption of 5,000 free grounded searches a month was wrong (the Gemini balance ran out in December
+2026, mostly on grounding). Grounding budgets for the other steps are handled in a separate PR.
+
+## 26. Schema (applied by Cem before the merge)
+
+`data/migrations/2026-12-16-company-events/` (`migrate.sql`, `rollback.sql`, README): two new tables
+`company_events` and `company_event_sources`, three indexes; additive only. Local databases get the same DDL
+from `src/db/events-ddl.ts` (a test checks that both match). Every read is guarded, so the site works before the
+migration; the nightly extraction after the merge needs the tables.
+
+## 27. Tests
+
+`company-events.test.ts` (DDL = migrate.sql, word-for-word checks per type, Atlas-only matching, one event with
+two sources, the same URL twice, 41 days apart = two events, 14-day expiry, weekly window),
+`signals-import.test.ts` (approval in review → verified on import; unknown or rejected events refused; export
+and next batch consistent), `scoring.test.cjs` (bonus, penalty, decay, window, approvals, function filter, cap at
+100, recompute from stored inputs, rule validation), `digest.test.cjs`, `report.test.cjs`, `health.test.cjs`,
+`news-pipeline.test.ts` (queue and nightly step list). The idempotency run (quick twice on a copy of the local
+database) is in the PR.

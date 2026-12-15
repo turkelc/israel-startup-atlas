@@ -119,7 +119,10 @@ test("open executive roles are 'hiring for' evidence, never appointments", () =>
   assert.deepEqual(c.inputs.exec_roles.map((r) => [r.title, r.level, r.area]), [["VP Marketing", "VP", "Marketing & Growth"]]);
   const ev = c.scores.gtm_digital_advertising.contributions.find((x) => x.group === "marketing_exec").evidence;
   assert.ok(ev.every((e) => e.type === "exec_role_open" && /^Hiring for: /.test(e.text)));
-  assert.ok(!JSON.stringify(c).includes("appoint"), "no appointment wording anywhere");
+  // Appointments come only from news events (their own adjustment groups), never from an open role.
+  const notEvents = { inputs: c.inputs, scores: Object.values(c.scores).map((s) => s.contributions.filter((x) => !x.adjustment)) };
+  assert.ok(!JSON.stringify(notEvents).includes("appoint"), "no appointment wording outside the event groups");
+  assert.deepEqual(c.inputs.events, [], "no events without news");
 });
 
 test("tiers: thresholds, the Tier 1 evidence rule, and no tier for acquired or public companies", () => {
@@ -202,4 +205,86 @@ test("simulator: draft vs active lists tier changes and never alters the active 
   assert.equal(JSON.stringify(a), before, "active result untouched");
   assert.ok(cmp.tier_changes.some((r) => r.score_type === "gtm_cloud_infrastructure" && r.active_tier !== null && r.draft_tier === null));
   assert.ok(cmp.rows.every((r) => r.delta === null || r.delta === 0), "thresholds change tiers, not scores");
+});
+
+// ---- company events (Part C): adjustments outside the 100-weight sum ----
+const ev = (id, company_id, event_type, event_date, extra = {}) => ({
+  id, company_id, event_type, event_date, text: event_type + " " + id, details: {}, status: "verified", verified_by: "source",
+  sources: [{ url: "https://news/e" + id, outlet: "CTech" }], ...extra,
+});
+const withEvents = (src, events) => ({ ...src, company_events: events });
+
+test("company events: a company without events keeps its score; a bonus adds weight × decay, a layoff subtracts", () => {
+  const rules = D.rules();
+  const jobs = Array.from({ length: 10 }, () => job(1, "Software Engineer")).concat(Array.from({ length: 10 }, () => job(2, "Software Engineer")));
+  const base = S.scoreBatch(source([company(1), company(2)], [], jobs), rules);
+  const plain = byId(base, 1).scores.gtm_recruitment.score;
+  assert.equal(byId(base, 2).scores.gtm_recruitment.score, plain);
+
+  // 18 days before AS_OF: value 1 − 18/90 = 0.8; hiring_plan weight 10 → +8 points.
+  const b = S.scoreBatch(withEvents(source([company(1), company(2)], [], jobs), [
+    ev(1, 1, "hiring_plan", "2026-12-02", { details: { headcount: "200 employees" } }),
+    ev(2, 2, "layoff", "2026-12-20"),
+  ]), rules);
+  const c1 = byId(b, 1).scores.gtm_recruitment;
+  const plan = c1.contributions.find((x) => x.group === "ev_hiring_plan");
+  assert.equal(plan.adjustment, "bonus");
+  assert.equal(plan.value, 0.8);
+  assert.equal(plan.points, 8);
+  assert.equal(c1.score, Math.round((plain + 8) * 10) / 10);
+  assert.equal(c1.coverage, byId(base, 1).scores.gtm_recruitment.coverage, "events never change coverage");
+  const c2 = byId(b, 2).scores.gtm_recruitment;
+  assert.equal(c2.contributions.find((x) => x.group === "ev_layoff").points, -10);
+  assert.equal(c2.score, Math.max(0, Math.round((plain - 10) * 10) / 10));
+  assert.equal(byId(b, 2).scores.growth.contributions.find((x) => x.group === "ev_layoff").points, -10, "layoffs lower every score");
+});
+
+test("company events: older than the window or unverified do not count; a review approval does", () => {
+  const rules = D.rules();
+  const src = withEvents(source([company(1)], [roundOf(10, 1)], []), [
+    ev(1, 1, "office_opening", "2026-08-01"), // 141 days: outside the 90-day window
+    ev(2, 1, "product_launch", "2026-12-10", { status: "needs_review", verified_by: null }),
+    ev(3, 1, "partnership", "2026-12-10", { status: "expired", verified_by: null, details: { partner: "Google Cloud" }, text: "Partnership with Google Cloud" }),
+  ]);
+  const none = byId(S.scoreBatch(src, rules), 1);
+  assert.deepEqual(none.inputs.events, [], "no verified event in the window");
+  const approved = byId(S.scoreBatch(src, rules, { approvedEvents: { 2: true, 3: true } }), 1);
+  assert.deepEqual(approved.inputs.events.map((e) => [e.id, e.verified_by]), [[2, "review"], [3, "review"]]);
+  const launch = approved.scores.gtm_digital_advertising.contributions.find((x) => x.group === "ev_launch");
+  assert.match(launch.evidence[0].text, /approved in review/);
+  assert.equal(approved.scores.gtm_cloud_infrastructure.contributions.find((x) => x.group === "ev_cloud_partner").value, 0.8889);
+  assert.equal(approved.scores.gtm_digital_advertising.contributions.find((x) => x.group === "ev_ads_partner").value, 0, "Google Cloud is not an ads partner");
+});
+
+test("company events: an appointment counts only for its function; the score is capped at 100", () => {
+  const rules = D.rules();
+  const src = withEvents(source([company(1)], [roundOf(10, 1, { announced_date: "2026-12-15" })], Array.from({ length: 300 }, () => job(1, "Software Engineer"))), [
+    ev(1, 1, "executive_appointment", "2026-12-20", { details: { person: "Dana Levi", title: "CTO", function: "Engineering" } }),
+  ]);
+  const c = byId(S.scoreBatch(src, rules), 1);
+  assert.equal(c.scores.gtm_cloud_infrastructure.contributions.find((x) => x.group === "ev_eng_exec").value, 1);
+  assert.equal(c.scores.gtm_digital_advertising.contributions.find((x) => x.group === "ev_marketing_exec").value, 0);
+  assert.ok(c.scores.gtm_cloud_infrastructure.score <= 100);
+});
+
+test("company events: the importer's recompute from stored inputs gives the same scores", () => {
+  const rules = D.rules();
+  const src = withEvents(source([company(1)], [roundOf(10, 1)], [job(1, "Recruiter")]), [ev(1, 1, "hiring_plan", "2026-12-01", { status: "needs_review" })]);
+  const b = S.scoreBatch(src, rules, { approvedEvents: { 1: true } });
+  const c = byId(b, 1);
+  const again = S.scoreCompany(JSON.parse(JSON.stringify(c.inputs)), rules, S.batchContext(b.batch_date, b.jobs_as_of));
+  for (const k of Object.keys(c.scores)) assert.equal(again[k].score, c.scores[k].score);
+});
+
+test("rule validation: event groups are outside the 100 sum; unknown event types and functions are rejected", () => {
+  assert.deepEqual(S.validateRules(D.rules()), { ok: true, errors: [] });
+  const r = D.rules();
+  r.groups.gtm_recruitment.push({ id: "x1", label: "x", signal: "event:funding_party", weight: 5 });
+  r.groups.gtm_recruitment.push({ id: "x2", label: "x", signal: "event:executive_appointment:Astronauts", weight: 5 });
+  r.groups.gtm_recruitment.push({ id: "x3", label: "x", signal: "event_penalty:layoff", weight: 50 });
+  r.groups.gtm_recruitment.push({ id: "x4", label: "x", signal: "event:layoff OR recent_funding", weight: 5 });
+  r.params.event_window_days = 0;
+  const text = S.validateRules(r).errors.join("\n");
+  for (const want of [/unknown event type 'funding_party'/, /unknown function 'Astronauts'/, /at most 30 points/, /cannot be combined with OR/, /event_window_days must be > 0/]) assert.match(text, want);
+  assert.doesNotMatch(text, /gtm_recruitment: weights add up/, "the base weights still add up to 100");
 });

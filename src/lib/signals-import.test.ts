@@ -35,9 +35,9 @@ test("the Turso migration file matches the local DDL", async () => {
 });
 
 /** What publishRelease in Apps Script writes: manifest and rows as plain text cells. */
-function buildRelease(src: any, opts: { batchId?: string; brief?: boolean; mutate?: (rows: any[]) => void } = {}) {
+function buildRelease(src: any, opts: { batchId?: string; brief?: boolean; mutate?: (rows: any[]) => void; approved?: Record<number, boolean> } = {}) {
   const rules = Defaults.rules();
-  const batch = Scoring.scoreBatch(src, rules, { asOf: src.generated_at });
+  const batch = Scoring.scoreBatch(src, rules, { asOf: src.generated_at, approvedEvents: opts.approved });
   const events = Events.buildEvents(src, batch);
   const briefs: any[] = [];
   if (opts.brief) {
@@ -165,4 +165,65 @@ test("import: a valid release is checked and written atomically; tampering is re
   await assert.rejects(I.applyRelease(bad.release!, NOW.toISOString()));
   assert.equal(one("SELECT COUNT(*) n FROM signal_batches WHERE batch_id = 'B-2-v1'").n, 0);
   assert.equal(one("SELECT value FROM meta WHERE key = 'signals_live_batch'").value, "B-1-v1");
+});
+
+test("import: a company event approved in the Review Queue becomes verified (review) in the Atlas; unknown events are refused", async () => {
+  const { sqlite } = await import("@/db");
+  const { buildSignalsSource } = await import("./signals-source");
+  const I = await import("./signals-import");
+  // Continues the database of the test above (live batch B-1-v1).
+  sqlite.exec(`
+    INSERT INTO company_events (id, company_id, event_type, dedupe_key, event_date, details, status, review_reason, origin, created_at, updated_at)
+    VALUES (500, 1, 'hiring_plan', 'plan', '2026-12-15', '{"headcount":"200 people"}', 'needs_review', 'Not in the headline: headcount', 'news', '2026-12-15T08:00:00Z', '2026-12-15T08:00:00Z'),
+           (501, 1, 'product_launch', 'acme shield', '2026-12-16', '{"product":"Acme Shield"}', 'verified', NULL, 'news', '2026-12-16T08:00:00Z', '2026-12-16T08:00:00Z');
+    UPDATE company_events SET verified_by = 'source', verified_at = '2026-12-16T08:00:00Z' WHERE id = 501;
+    INSERT INTO company_event_sources (event_id, url, title, outlet, published_at, quote, verbatim, found_by, created_at)
+    VALUES (500, 'https://news.google.com/rss/articles/h', 'Acme to grow its team', 'Globes', '2026-12-15T08:00:00Z', NULL, 0, 'news', '2026-12-15T08:00:00Z'),
+           (501, 'https://www.calcalistech.com/ctechnews/article/s', 'Acme launches Acme Shield', 'CTech', '2026-12-16T08:00:00Z', 'Acme launches Acme Shield', 1, 'news', '2026-12-16T08:00:00Z');
+  `);
+  const now = new Date("2026-12-21T00:00:00Z");
+  const src = await buildSignalsSource(now);
+  assert.equal(src.counts.company_events, 2, "verified and needs_review events are exported");
+  assert.deepEqual(src.company_events.map((e: any) => [e.id, e.status]), [[500, "needs_review"], [501, "verified"]]);
+  const ctx = await I.importContext(now);
+
+  // Without approval: only the verified event is an input.
+  const plain = I.validateRelease(I.parseRelease(...Object.values(buildRelease(src, { batchId: "B-3-v1" })) as [any, any]), ctx);
+  assert.deepEqual(plain.errors, []);
+  assert.deepEqual(plain.release!.approvals, []);
+  const acme = plain.release!.companies.find((c: any) => c.company_id === 1)!;
+  assert.deepEqual(acme.inputs.events.map((e: any) => e.id), [501]);
+
+  // Approved in the sheet: an input marked "review", and the import verifies it in the Atlas.
+  const approved = buildRelease(src, { batchId: "B-3-v1", approved: { 500: true } });
+  const v = I.validateRelease(I.parseRelease(approved.manifest, approved.rows), ctx);
+  assert.deepEqual(v.errors, []);
+  assert.deepEqual(v.release!.approvals, [500]);
+  assert.match(v.summary, /1 company events approved in review/);
+  const recruit = v.release!.scores.find((s) => s.company_id === 1 && s.score_type === "gtm_recruitment")!;
+  assert.ok(recruit.data.contributions.some((c: any) => c.group === "ev_hiring_plan" && c.value > 0 && /approved in review/.test(c.evidence[0].text)));
+
+  // An event the Atlas does not have, or one moved to another company, is refused.
+  const forged = buildRelease(src, { batchId: "B-3-v1", approved: { 500: true } });
+  const ctxMissing = { ...ctx, companyEvents: new Map([...ctx.companyEvents!].filter(([id]) => id !== 500)) };
+  const bad = I.validateRelease(I.parseRelease(forged.manifest, forged.rows), ctxMissing);
+  assert.equal(bad.ok, false);
+  assert.ok(bad.errors.some((e) => /event 500 is not in the Atlas/.test(e)), bad.errors.join(" | "));
+  const ctxRejected = { ...ctx, companyEvents: new Map([...ctx.companyEvents!].map(([id, r]) => [id, id === 500 ? { ...r, status: "rejected" } : r])) };
+  assert.ok(I.validateRelease(I.parseRelease(forged.manifest, forged.rows), ctxRejected).errors.some((e) => /approved in review but rejected/.test(e)));
+
+  await I.applyRelease(v.release!, now.toISOString());
+  const row = sqlite.prepare("SELECT status, verified_by, review_batch_id FROM company_events WHERE id = 500").get() as any;
+  assert.deepEqual({ ...row }, { status: "verified", verified_by: "review", review_batch_id: "B-3-v1" });
+  // The company page shows it, marked as approved in review.
+  const E = await import("./company-events");
+  const page = await E.recentCompanyEvents(1, now);
+  assert.deepEqual(page.map((e) => [e.id, e.verified_by]), [[501, "source"], [500, "review"]]);
+  // The next export carries it as verified (review): the next batch scores it the same way without the sheet's list.
+  const next = await buildSignalsSource(now);
+  const ev = next.company_events.find((e: any) => e.id === 500)!;
+  assert.deepEqual([ev.status, ev.verified_by], ["verified", "review"]);
+  const signalEvent = sqlite.prepare("SELECT event_type, facts FROM signal_events WHERE batch_id = 'B-3-v1' AND event_id = 'company_event:500'").get() as any;
+  assert.equal(signalEvent.event_type, "hiring_plan");
+  assert.equal(JSON.parse(signalEvent.facts).verified_by, "review");
 });

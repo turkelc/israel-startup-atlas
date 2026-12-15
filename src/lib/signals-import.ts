@@ -10,7 +10,7 @@ import crypto from "node:crypto";
 import { createRequire } from "node:module";
 import { eq, isNull } from "drizzle-orm";
 import { db, isRemote, libsqlClient, sqlite } from "@/db";
-import { companies, meta, signalBatches } from "@/db/schema";
+import { companies, companyEvents, meta, signalBatches } from "@/db/schema";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const req = createRequire(import.meta.url);
@@ -34,6 +34,8 @@ export type CheckedRelease = {
   scores: ScoreRecord[];
   events: any[];
   briefs: any[];
+  /** Atlas company events approved in the sheet's Review Queue: marked verified ("review") on import. */
+  approvals: number[];
 };
 
 export type ValidationResult = { ok: boolean; errors: string[]; warnings: string[]; release: CheckedRelease | null; summary: string };
@@ -57,6 +59,8 @@ export type ImportContext = {
   importedBatchIds: Set<string>;
   liveBatchDate: string | null;
   maxAgeDays?: number;
+  /** company_events by id (absent before the company-events migration). */
+  companyEvents?: Map<number, { companyId: number; type: string; status: string }>;
 };
 
 export function validateRelease(parsed: ParsedRelease, ctx: ImportContext): ValidationResult {
@@ -153,6 +157,22 @@ export function validateRelease(parsed: ParsedRelease, ctx: ImportContext): Vali
     eventIds.add(e.event_id);
   }
 
+  // ---- company events in the inputs: each must be in the Atlas, for that company and type, and verified there,
+  // or (verified_by "review") approved in the sheet while it waited for review ----
+  const approvals: number[] = [];
+  for (const c of comps.values()) {
+    for (const e of (c.inputs.events ?? []) as { id: number; type: string; verified_by: string | null }[]) {
+      const row = ctx.companyEvents?.get(Number(e.id));
+      if (!ctx.companyEvents) { errors.push(`company ${c.company_id}: has company events but the Atlas has no company_events table`); break; }
+      if (!row) { errors.push(`company ${c.company_id}: event ${e.id} is not in the Atlas`); continue; }
+      if (row.companyId !== c.company_id || row.type !== e.type) { errors.push(`event ${e.id}: company or type does not match the Atlas`); continue; }
+      if (e.verified_by === "review") {
+        if (!["needs_review", "expired", "verified"].includes(row.status)) errors.push(`event ${e.id}: approved in review but ${row.status} in the Atlas`);
+        else if (row.status !== "verified") approvals.push(Number(e.id));
+      } else if (row.status !== "verified") errors.push(`event ${e.id}: ${row.status} in the Atlas, not verified`);
+    }
+  }
+
   // ---- briefs: rebuild the facts from the inputs, then validate ----
   const briefCompanies = new Set<number>();
   for (const b of briefs) {
@@ -171,11 +191,12 @@ export function validateRelease(parsed: ParsedRelease, ctx: ImportContext): Vali
   const tiers = [0, 0, 0, 0];
   for (const s of scores) if (s.data.tier) tiers[s.data.tier]++;
   const summary = `batch ${m.batch_id} (rules ${m.rules_version}, data as of ${m.jobs_as_of}): ${comps.size} companies, ` +
-    `${scores.length} scores (Tier 1 ${tiers[1]}, Tier 2 ${tiers[2]}, Tier 3 ${tiers[3]}), ${events.length} events, ${briefs.length} briefs`;
+    `${scores.length} scores (Tier 1 ${tiers[1]}, Tier 2 ${tiers[2]}, Tier 3 ${tiers[3]}), ${events.length} events, ${briefs.length} briefs` +
+    (approvals.length ? `, ${approvals.length} company events approved in review` : "");
   if (!briefs.length) warnings.push("no approved briefs in this release");
   return {
     ok: errors.length === 0, errors, warnings, summary,
-    release: errors.length ? null : { manifest: m, rules, companies: [...comps.values()], scores, events, briefs },
+    release: errors.length ? null : { manifest: m, rules, companies: [...comps.values()], scores, events, briefs, approvals },
   };
 }
 
@@ -185,7 +206,17 @@ export async function importContext(now = new Date()): Promise<ImportContext> {
   const batches = await db.select({ id: signalBatches.batchId, date: signalBatches.batchDate }).from(signalBatches);
   const [live] = await db.select().from(meta).where(eq(meta.key, "signals_live_batch"));
   const liveDate = live ? batches.find((b) => b.id === live.value)?.date ?? null : null;
-  return { now, visibleCompanyIds: new Set(visible.map((v) => v.id)), importedBatchIds: new Set(batches.map((b) => b.id)), liveBatchDate: liveDate };
+  let companyEventsById: ImportContext["companyEvents"];
+  try {
+    const rows = await db.select({ id: companyEvents.id, companyId: companyEvents.companyId, type: companyEvents.eventType, status: companyEvents.status }).from(companyEvents);
+    companyEventsById = new Map(rows.map((r) => [r.id, { companyId: r.companyId, type: r.type, status: r.status }]));
+  } catch {
+    companyEventsById = undefined; // before the company-events migration
+  }
+  return {
+    now, visibleCompanyIds: new Set(visible.map((v) => v.id)), importedBatchIds: new Set(batches.map((b) => b.id)), liveBatchDate: liveDate,
+    companyEvents: companyEventsById,
+  };
 }
 
 type Stmt = { sql: string; args: (string | number | null)[] };
@@ -224,10 +255,18 @@ export function importStatements(r: CheckedRelease, importedAt: string): Stmt[] 
   stmts.push(...inserts("account_briefs",
     ["batch_id", "company_id", "facts_hash", "prompt_version", "model", "generated_at", "brief", "facts"],
     r.briefs.map((b) => [m.batch_id, b.company_id, b.facts_hash, b.prompt_version, b.model, b.generated_at, JSON.stringify(b.brief), JSON.stringify(b.facts)])));
+  // An event approved in the Review Queue is verified in the Atlas from this release on (the site marks it as approved in review).
+  for (const id of r.approvals ?? []) {
+    stmts.push({
+      sql: "UPDATE company_events SET status = 'verified', verified_by = 'review', review_batch_id = ?, verified_at = ?, review_reason = NULL, updated_at = ? WHERE id = ? AND status IN ('needs_review', 'expired')",
+      args: [m.batch_id, importedAt, importedAt, id],
+    });
+  }
   stmts.push({ sql: "INSERT INTO meta (key, value) VALUES ('signals_live_batch', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", args: [m.batch_id] });
   stmts.push({
     sql: "INSERT INTO sync_logs (sync_type, status, items_processed, message, created_at) VALUES ('signals_import', 'success', ?, ?, ?)",
-    args: [r.companies.length, `Growth Signals ${m.batch_id} (rules ${m.rules_version}): ${r.scores.length} scores, ${r.events.length} events, ${r.briefs.length} briefs`, importedAt],
+    args: [r.companies.length, `Growth Signals ${m.batch_id} (rules ${m.rules_version}): ${r.scores.length} scores, ${r.events.length} events, ${r.briefs.length} briefs` +
+      ((r.approvals ?? []).length ? `, ${r.approvals.length} company events approved in review` : ""), importedAt],
   });
   return stmts;
 }
