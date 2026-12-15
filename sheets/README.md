@@ -85,7 +85,8 @@ Built from the approved release in the Release tab (checksum-verified), never fr
 Scopes added for these two features: `presentations`, `drive.file` (only files the script created),
 `forms`, `script.send_mail`, `userinfo.email`.
 
-## Weekly digest by email (double opt-in)
+## Weekly Israel Startup Digest by email (double opt-in)
+A subscriber-facing weekly email, separate from the Slides report (which stays the owner's).
 - **Admin → Create digest forms** (once; re-running keeps the forms): creates the subscribe form (email + a
   required consent box) and the manage form (token + "Confirm my subscription" / "Unsubscribe"), their submit
   triggers, the Subscribers tab and a random `DIGEST_TOKEN_SECRET` in Script Properties. It shows the subscribe
@@ -93,20 +94,28 @@ Scopes added for these two features: `presentations`, `drive.file` (only files t
 - Subscribing writes a `pending` row and sends one confirmation email with a prefilled manage-form link.
   Limits: one confirmation per address per 24 hours, 20 a day; unconfirmed rows expire after 7 days. An address
   that is already subscribed gets no email. Confirming makes the row `active` and sends a welcome email.
-- Every weekly report run prepares the digest from the same data (observed rounds and executive roles with
-  sources; inferred fit labeled). **A week without a new release is skipped: no digest.** It is sent to `active`
-  rows, once per ISO week (`last_sent_week`), and only while the Script Property `DIGEST_ENABLED` is `yes`.
-  Only **Admin → Enable digest sending** sets it, after a Yes/No confirmation; **Disable digest sending** turns
-  it off. The code never turns it on by itself.
+- **Content** (Atlas `GET /api/digest/weekly`, public data only, cached for an hour; in this order): funding
+  rounds added to the Atlas in the last 7 days and announced in the last 30 (amount, round type, investors named
+  in the sources, announced date, source and Atlas page), companies added in the week (with the source that
+  brought them), exits (acquisitions and IPOs, same rule as rounds), the biggest growth in open jobs (only
+  companies whose jobs come from an ATS, with fresh syncs and at least 8 days of history), and a short "GTM
+  signals: companies that entered Tier 1–2" section labeled "Inferred, not purchase intent" (only in a week
+  with a new Growth Signals release). Records without an http(s) source are dropped on both sides.
+- **A week with no new funding round and no exit is skipped: no digest.** The Monday trigger runs the Slides
+  report first, then the digest on its own (a failed report only removes the GTM section and alerts the owner).
+  "Build weekly report now" never sends the digest. It is sent to `active` rows, once per ISO week
+  (`last_sent_week`), and only while the Script Property `DIGEST_ENABLED` is `yes`. Only **Admin → Enable digest
+  sending** sets it, after a Yes/No confirmation; **Disable digest sending** turns it off.
 - Quota: the personal Gmail daily limit (about 100). Sending keeps 10 in reserve for alerts to the owner. When
   the quota runs out, the rest go out the next day at 09:00 Israel time (one-time `digestContinue` trigger) and
   the owner gets "N sent, M left". A run near the 6-minute limit continues two minutes later. Unsent emails of a
   week are dropped when the next week starts.
-- **Admin → Send test digest to me**: this week's digest (or one from the current release) to the owner only.
-- Privacy: addresses are only in the Subscribers tab (never in git, logs, the Atlas database or the public web
-  app). Form responses are deleted from the forms once handled. Unsubscribed and expired rows keep only
-  `sha256:<hash>` of the address. Tokens are HMACs of a random nonce; the tab holds the nonce and the token's
-  hash, never the token. Logs and alerts carry counts and subscriber ids only. Mail goes out only through
+- **Admin → Send test digest to me**: a digest built now from the Atlas, to the owner only (marked when the
+  week would be skipped).
+- Privacy: addresses are only in the Subscribers tab (never in git, logs, the Atlas database, the Atlas request
+  or the public web app). Form responses are deleted from the forms once handled. Unsubscribed and expired rows
+  keep only `sha256:<hash>` of the address. Tokens are HMACs of a random nonce; the tab holds the nonce and the
+  token's hash, never the token. Logs and alerts carry counts and subscriber ids only. Mail goes out only through
   `sendOwnerMail_` (the owner) and `sendSubscriberMail_` (confirmation to a pending row, anything else to an
   active one). No new scopes; the public web app is unchanged (`spreadsheets.readonly`).
 - Logic: `src/core/digest.js` (tested); forms, triggers and sending: `src/app/digest.js`.

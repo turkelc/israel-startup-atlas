@@ -106,9 +106,10 @@ export default function AboutPage() {
             automatically (every number must appear in the facts it cites) and reviewed by a person before publishing.
           </li>
           <li>
-            <strong className="text-navy">Weekly digest by email.</strong> You can subscribe on the Growth Signals page. We
-            first send one email to confirm the address, and nothing else until you confirm. The digest goes out on Mondays
-            only when a new release is published. Your address is kept in one private list, used only for this email, never
+            <strong className="text-navy">Weekly digest by email.</strong> The Israel Startup Digest lists the week&rsquo;s funding
+            rounds, new startups, exits and hiring growth, each with its source. You can subscribe on the Growth Signals page.
+            We first send one email to confirm the address, and nothing else until you confirm. The digest goes out on Mondays,
+            only in weeks with new funding rounds or exits. Your address is kept in one private list, used only for this email, never
             shared or added to the atlas data, and every digest has an unsubscribe link. When you unsubscribe, the address is
             removed and only a one-way hash of it is kept.
           </li>

@@ -72,6 +72,7 @@ export async function POST(req: NextRequest) {
         careersUrl: body.careersUrl
           ? String(body.careersUrl)
           : `${website.replace(/\/$/, "")}/careers`,
+        createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       })
       .returning();

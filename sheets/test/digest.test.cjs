@@ -78,33 +78,79 @@ test("sending: ISO week, recipients, quota plan with a reserve, skip a week with
   assert.equal(G.planSends(50, 100), 50);
   assert.equal(G.planSends(150, 100), 90, "10 kept for alerts to the owner");
   assert.equal(G.planSends(5, 8), 0);
-  assert.equal(G.shouldSend({ same_batch: true }), false);
-  assert.equal(G.shouldSend({ same_batch: false }), true);
   assert.equal(G.manageUrl(FORM, TOKEN), FORM.replace("{token}", TOKEN));
   assert.equal(G.manageUrl("https://evil.example/forms/d/e/x/viewform?t={token}", TOKEN), null);
   assert.equal(G.manageUrl(FORM, "abc"), null);
 });
 
-test("digest content: sourced observed sections, inferred labeled, unsubscribe placeholder, escaped", () => {
-  const cur = release("B-2", [round]);
-  const base = P.parseSnapshot(P.snapshotCells(P.snapshot(release("B-1"), "2026-12-14")));
-  base.events = base.events.filter((id) => !id.startsWith("exec_role:7:"));
-  base.companies[7][3].gtm_cloud_infrastructure[1] = 3;
-  const d = P.weeklyReportData(cur, base, { reportDate: "2026-12-21", atlasBase: "https://atlas.example" });
-  d.observed.new_rounds[0].company.name = "Acme <b>&</b>";
-  const c = G.digestContent(d, "https://docs.google.com/presentation/d/abc/edit?usp=sharing");
-  assert.equal(c.subject, "GTM Signals digest, Dec 21, 2026");
+const WEEKLY = {
+  schema_version: 1,
+  window: { from: "2026-12-14T07:00:00.000Z", to: "2026-12-21T07:00:00.000Z" },
+  rounds: [
+    { company: { name: "Acme <b>&</b>", slug: "acme", path: "/companies/acme" }, round_type: "Series B", amount_usd: 40000000, announced_date: "2026-12-15",
+      investors: [{ name: "VC A", is_lead: true }, { name: "VC B", is_lead: false }], source_url: "https://news.example/a" },
+    { company: { name: "NewCo", slug: "newco", path: "/companies/newco" }, round_type: "Seed", amount_usd: null, announced_date: "2026-12-14", investors: [], source_url: "https://news.example/n" },
+    { company: { name: "NoSource", slug: "nos", path: "/companies/nos" }, round_type: "Seed", amount_usd: 1, announced_date: "2026-12-14", investors: [], source_url: "javascript:alert(1)" },
+    { company: { name: "Evil", slug: "x", path: "https://evil.example" }, round_type: "Seed", amount_usd: 1, announced_date: "2026-12-14", investors: [], source_url: "https://news.example/e" },
+  ],
+  new_companies: [{ company: { name: "NewCo", slug: "newco", path: "/companies/newco" }, sector: "AI & ML", tagline: "Retail AI", source_url: "https://news.example/n" }],
+  exits: [
+    { company: { name: "BuyMe", slug: "buyme", path: "/companies/buyme" }, exit_type: "Acquisition", acquirer: "BigCo", price_usd: 300000000, announced_date: "2026-12-18", source_url: "https://news.example/x" },
+    { company: { name: "ListCo", slug: "listco", path: "/companies/listco" }, exit_type: "IPO", acquirer: "NASDAQ: LST", price_usd: null, announced_date: "2026-12-17", source_url: "https://news.example/i" },
+  ],
+  hiring: [{ company: { name: "Hirer", slug: "hirer", path: "/companies/hirer" }, open_before: 1, open_now: 5, growth: 4, job_source: "greenhouse" }],
+};
+const GTM = [{ label: "Cloud infrastructure", items: [{ company: { name: "Acme", url: "https://atlas.example/companies/acme" }, to: "Tier 1" }] }];
+const OPTS = { atlasBase: "https://atlas.example", weekOf: "2026-12-14", week: "2026-W52" };
+
+test("weekly data: only sourced records with a company page; send when there is a round or an exit", () => {
+  const w = G.parseWeekly(WEEKLY);
+  assert.deepEqual(w.rounds.map((r) => r.company.name), ["Acme <b>&</b>", "NewCo"], "no source or a foreign page: dropped");
+  assert.equal(w.rounds[1].amount_usd, null);
+  assert.equal(G.parseWeekly({ ...WEEKLY, schema_version: 2 }), null);
+  assert.equal(G.parseWeekly({ rounds: [] }), null);
+  assert.equal(G.shouldSend(w), true);
+  assert.equal(G.shouldSend({ ...w, rounds: [] }), true, "an exit alone is enough");
+  assert.equal(G.shouldSend({ ...w, rounds: [], exits: [] }), false, "no round and no exit: skip the week");
+  assert.equal(G.shouldSend(null), false);
+});
+
+test("digest content: sections in order, sourced, announced dates, GTM labeled inferred, escaped", () => {
+  const c = G.digestContent(G.parseWeekly(WEEKLY), GTM, OPTS);
+  assert.equal(c.subject, "Israel Startup Digest: week of Dec 14, 2026");
   assert.equal(c.week, "2026-W52");
-  assert.match(c.html, /Funding rounds/);
-  assert.match(c.html, /https:\/\/news\.example\/99/, "rounds link their source");
-  assert.match(c.html, /Executive roles/);
+  const order = ["Funding rounds this week", "New on the Atlas", "Exits", "Biggest growth in open jobs", "GTM signals: companies that entered Tier 1–2"].map((t) => c.html.indexOf(t));
+  assert.ok(order.every((i) => i > 0) && order.every((i, k) => k === 0 || i > order[k - 1]), "the five sections, in order");
+  assert.match(c.html, /\$40M Series B/);
+  assert.match(c.html, /announced Dec 15, 2026\. Investors: VC A \(lead\), VC B/);
+  assert.match(c.html, /announced Dec 14, 2026, amount undisclosed\. Investors not named in the sources/, "nothing invented");
+  assert.match(c.html, /href="https:\/\/news\.example\/a"/);
+  assert.match(c.html, /href="https:\/\/atlas\.example\/companies\/acme"/, "links to the Atlas company page");
+  assert.match(c.html, /BuyMe: acquired by BigCo for \$300M/);
+  assert.match(c.html, /ListCo: IPO \(NASDAQ: LST\)/);
+  assert.match(c.html, /Hirer: 1 → 5 open jobs \(\+4\)/);
   assert.match(c.html, /Inferred, not purchase intent/);
+  assert.match(c.html, /href="https:\/\/atlas\.example\/signals"/);
   assert.match(c.html, /Acme &lt;b&gt;&amp;&lt;\/b&gt;/, "names are escaped");
-  assert.ok(!/<b>&<\/b>/.test(c.html));
-  assert.match(c.text, /POSSIBLE FIT \(Inferred, not purchase intent\)/);
+  assert.ok(!/<b>&<\/b>/.test(c.html) && !/javascript:|evil\.example/.test(c.html + c.text));
+  assert.ok(!/docs\.google\.com\/presentation/.test(c.html + c.text), "the Slides report stays the owner's");
+  assert.match(c.text, /GTM SIGNALS: COMPANIES THAT ENTERED TIER 1–2 \(Inferred, not purchase intent\)/);
   const mine = G.personalize(c, FORM.replace("{token}", TOKEN));
   assert.ok(!/\{\{unsubscribe_url\}\}/.test(mine.html + mine.text));
   assert.ok(mine.text.includes(TOKEN) && mine.html.includes(TOKEN));
+
+  // The GTM section takes the weekly report's inferred list as it is.
+  const cur = release("B-2", [round]);
+  const base = P.parseSnapshot(P.snapshotCells(P.snapshot(release("B-1"), "2026-12-14")));
+  base.companies[7][3].gtm_cloud_infrastructure[1] = 3;
+  const d = P.weeklyReportData(cur, base, { reportDate: "2026-12-21", atlasBase: "https://atlas.example" });
+  assert.ok(d.inferred.some((g) => g.items.length), "the fixture has a company entering Tier 1–2");
+  const real = G.digestContent(G.parseWeekly(WEEKLY), d.inferred, OPTS);
+  const first = d.inferred.find((g) => g.items.length);
+  assert.ok(real.html.includes(G.esc(first.items[0].company.name + ": " + first.label)));
+
+  const noGtm = G.digestContent(G.parseWeekly({ ...WEEKLY, hiring: [], new_companies: [] }), null, OPTS);
+  assert.ok(!/GTM signals|New on the Atlas|Biggest growth/.test(noGtm.html), "empty sections are left out");
 });
 
 test("confirmation and welcome emails", () => {

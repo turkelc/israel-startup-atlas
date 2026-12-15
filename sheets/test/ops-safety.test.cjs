@@ -80,14 +80,20 @@ test("digest: addresses stay in the Subscribers tab; the test digest goes to the
     assert.ok(!/\.email\b|\bemail\b|\bto\b|\bsub\b/.test(code), "no address in a log line: " + l);
   });
   assert.ok(!/sendSubscriberMail_/.test(body("sendTestDigest")));
-  assert.match(body("sendTestDigest"), /sendOwnerMail_\("\[Test\] "/);
+  assert.match(body("sendTestDigest"), /var tag = [^;]*"\[Test\] "[^;]*;\s*var sent = sendOwnerMail_\(tag \+ mail\.subject,/);
   assert.ok(!/Subscribers|TABS\.subscribers|DIGEST_/.test(allWeb), "the public web app never reads the subscriber list");
   // Form responses are deleted once handled, in both handlers.
   ["onDigestSubscribe", "onDigestManage"].forEach((f) => assert.match(body(f), /deleteFormResponse_\(e\);/));
   assert.match(body("deleteFormResponse_"), /e\.source\.deleteResponse\(e\.response\.getId\(\)\)/);
-  // The digest is only prepared after the report is built, and skipped without a new release.
-  assert.match(body("runWeeklyReport_"), /out\.digest = prepareWeeklyDigest_\(data, url\)/);
-  assert.match(body("prepareWeeklyDigest_"), /if \(!AtlasDigest\.shouldSend\(data\.meta\)\)[\s\S]*return false;/);
+  // The Monday trigger runs the digest on its own (after the report, even if it failed); a manual report build never sends it.
+  assert.match(body("weeklyReportTrigger"), /try \{\s*gtm = runWeeklyReport_\(\)\.gtm \|\| null;\s*\} catch[\s\S]*runWeeklyDigest_\(gtm\);/);
+  assert.ok(!/Digest/.test(body("buildWeeklyReport") + body("runWeeklyReport_")), "the menu build and the report itself send no digest");
+  assert.match(body("runWeeklyDigest_"), /if \(!AtlasDigest\.shouldSend\(weekly\)\) \{\s*writeDigestContent_\(null\);/, "no round and no exit: no digest");
+  // The Atlas request is a plain GET: nothing about subscribers goes out.
+  const fetch = body("fetchWeeklyDigestData_");
+  assert.match(fetch, /UrlFetchApp\.fetch\(base \+ "\/api\/digest\/weekly", \{ muteHttpExceptions: true, headers: \{ Accept: "application\/json" \} \}\)/);
+  assert.ok(!/payload|method|readSubscribers_|email/.test(fetch));
+  assert.ok(!/docs\.google\.com\/presentation|deckUrl/.test(read(path.join(SRC, "core", "digest.js"))), "the Slides report is not in the subscribers' digest");
 });
 
 test("form handler writes only to Form Responses and the Review Queue, and changes no data", () => {

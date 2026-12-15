@@ -123,6 +123,7 @@ export async function resolveCompany(input: {
       isUnicorn: 0,
       origin: input.origin,
       hiddenReason: input.hiddenReason ?? null,
+      createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     })
     .returning();
@@ -290,6 +291,7 @@ async function ingestExit(e: DealEvent): Promise<IngestResult> {
       exitType: isIpo ? "IPO" : "Acquisition",
       summary: e.summary ?? null,
       sourceUrl: e.sourceUrl,
+      createdAt: new Date().toISOString(),
     });
   }
   await recomputeCompany(company.id);

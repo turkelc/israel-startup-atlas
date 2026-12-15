@@ -1,13 +1,13 @@
 /**
- * The weekly GTM Signals digest by email (double opt-in). Decisions live in core/digest.js; this file runs them.
+ * The weekly Israel Startup Digest by email (double opt-in). Decisions live in core/digest.js; this file runs them.
  *
  * Admin → Create digest forms: the subscribe form (linked from /signals as DIGEST_FORM_URL), the manage form
  * (confirm or unsubscribe, opened only from links in our emails), their triggers and the Subscribers tab.
  *
  * onDigestSubscribe: a pending row and one confirmation email (limits in AtlasDigest.LIMITS); the form response is
  * deleted once handled. onDigestManage: confirm → active + welcome email; unsubscribe → the address is replaced by
- * its hash. Every weekly report run prepares the digest (skipped when there is no new release) and sends it to
- * active subscribers, but only while the Script Property DIGEST_ENABLED is "yes". Nothing in the code sets it to
+ * its hash. The Monday trigger builds the "Israel Startup Digest" from the Atlas (/api/digest/weekly; skipped in a
+ * week with no new round and no exit) and sends it to active subscribers, but only while DIGEST_ENABLED is "yes". Nothing in the code sets it to
  * "yes" except enableDigestSending, an Admin menu command that asks for confirmation.
  *
  * Tokens: token = HMAC(random nonce, DIGEST_TOKEN_SECRET). The tab stores the nonce and SHA-256(token), never the
@@ -69,9 +69,9 @@ function baseFormSettings_(form) {
 
 function buildSubscribeForm_() {
   var F = AtlasDigest.FIELDS;
-  var form = FormApp.create("GTM Signals weekly digest – Israel Startup Atlas");
-  form.setDescription("A weekly email with new funding rounds, executive hiring and tier changes from Growth Signals, each with its source. " +
-    "It arrives on Mondays when a new release is published. We first send one email to confirm the address. " +
+  var form = FormApp.create("Israel Startup Digest – weekly email from the Israel Startup Atlas");
+  form.setDescription("A weekly email with new funding rounds, new startups, exits and hiring growth in Israeli tech, each with its source. " +
+    "It arrives on Mondays in weeks with new funding rounds or exits. We first send one email to confirm the address. " +
     "Your address is used only for this email and you can unsubscribe from any digest.")
     .setConfirmationMessage("Thank you. If this address is not subscribed yet, a confirmation email is on its way. Open it and confirm to start the digest.");
   form.addTextItem().setTitle(F.email).setRequired(true)
@@ -82,8 +82,8 @@ function buildSubscribeForm_() {
 
 function buildManageForm_() {
   var F = AtlasDigest.FIELDS, A = AtlasDigest.ACTIONS;
-  var form = FormApp.create("Manage your GTM Signals digest – Israel Startup Atlas");
-  form.setDescription("Opened from a link in a GTM Signals digest email. Press Submit to confirm or unsubscribe.")
+  var form = FormApp.create("Manage your Israel Startup Digest subscription");
+  form.setDescription("Opened from a link in an Israel Startup Digest email. Press Submit to confirm or unsubscribe.")
     .setConfirmationMessage("Done. If you unsubscribed, you will get no more digest emails.");
   form.addTextItem().setTitle(F.token).setHelpText("Filled in from the link in your email. Please do not change it.").setRequired(true);
   form.addMultipleChoiceItem().setTitle(F.action).setChoiceValues([A.confirm, A.unsubscribe]).setRequired(true);
@@ -116,7 +116,7 @@ function enableDigestSending() {
   var ui = SpreadsheetApp.getUi();
   var active = readSubscribers_().rows.filter(function (r) { return r.status === AtlasDigest.STATUS.active; }).length;
   var answer = ui.alert("Enable digest sending?",
-    "The weekly report will email the digest to " + active + " confirmed subscriber(s) every Monday with a new release.\n\nTurn sending on?",
+    "The Israel Startup Digest will go to " + active + " confirmed subscriber(s) every Monday with a new funding round or exit.\n\nTurn sending on?",
     ui.ButtonSet.YES_NO);
   if (answer !== ui.Button.YES) { toast_("Digest sending unchanged."); return; }
   PropertiesService.getScriptProperties().setProperty("DIGEST_ENABLED", "yes");
@@ -132,18 +132,17 @@ function disableDigestSending() {
   toast_("Digest sending is off.");
 }
 
-/** Admin: this week's digest (or one built from the current release) to the owner only. Subscribers get nothing. */
+/**
+ * Admin: a digest built now from the Atlas, to the owner only. Subscribers get nothing. A week that would be
+ * skipped (no new round or exit) is still sent here, marked as such.
+ */
 function sendTestDigest() {
-  var content = readDigestContent_();
-  if (!content) {
-    var current = readVerifiedRelease_();
-    var reportDate = Utilities.formatDate(new Date(), DIGEST_TZ_, "yyyy-MM-dd");
-    var data = AtlasReport.weeklyReportData(current, null, { reportDate: reportDate, atlasBase: prop_("ATLAS_API_BASE", DEFAULT_ATLAS_API_BASE) });
-    content = AtlasDigest.digestContent(data, sheet_(TABS.reportBaseline).getRange("B1").getValue() || "");
-  }
-  var mail = AtlasDigest.personalize(content, prop_("DIGEST_MANAGE_FORM_URL", prop_("ATLAS_API_BASE", DEFAULT_ATLAS_API_BASE) + "/signals"));
-  var sent = sendOwnerMail_("[Test] " + mail.subject, mail.text, mail.html);
-  log_("digest_test", sent ? "ok" : "error", sent ? 1 : 0, 0, "test digest to the owner only");
+  var weekly = fetchWeeklyDigestData_();
+  var content = AtlasDigest.digestContent(weekly, null, digestOptions_(weekly));
+  var mail = AtlasDigest.personalize(content, prop_("DIGEST_MANAGE_FORM_URL", prop_("ATLAS_API_BASE", DEFAULT_ATLAS_API_BASE) + "/"));
+  var tag = AtlasDigest.shouldSend(weekly) ? "[Test] " : "[Test, would be skipped: no new round or exit] ";
+  var sent = sendOwnerMail_(tag + mail.subject, mail.text, mail.html);
+  log_("digest_test", sent ? "ok" : "error", sent ? 1 : 0, 0, "test digest to the owner only (GTM section not included in tests)");
   toast_(sent ? "Test digest sent to you." : "Test digest not sent (no owner address or no quota).");
 }
 
@@ -252,20 +251,53 @@ function deleteFormResponse_(e) {
 // Weekly sending
 
 /**
- * Called by the weekly report with its data and deck link. Stores this week's digest, or nothing when the
- * release did not change. Returns true when there is a digest to send.
+ * The Monday digest: data from the Atlas (/api/digest/weekly), the GTM section from the weekly report (or none).
+ * Stores this week's digest, or nothing when the week has no new round and no exit, then sends (only while
+ * DIGEST_ENABLED is "yes"). Never throws: errors become a log line and an owner alert.
  */
-function prepareWeeklyDigest_(data, deckUrl) {
-  var list = readSubscribers_(true);
-  if (list) expirePending_(list, Date.now());
-  if (!AtlasDigest.shouldSend(data.meta)) {
-    log_("digest_prepare", "skipped", 0, 0, "no new release this week: no digest");
-    return false;
+function runWeeklyDigest_(gtm) {
+  var ready = false;
+  try {
+    ready = withLock_("digest_prepare", function () {
+      var list = readSubscribers_(true);
+      if (list) expirePending_(list, Date.now());
+      var weekly = fetchWeeklyDigestData_();
+      if (!AtlasDigest.shouldSend(weekly)) {
+        writeDigestContent_(null);
+        return { rows: 0, details: "no new funding round or exit this week: no digest" };
+      }
+      var content = AtlasDigest.digestContent(weekly, gtm, digestOptions_(weekly));
+      writeDigestContent_(content);
+      return { rows: weekly.rounds.length + weekly.exits.length, details: "digest for " + content.week + ": " + weekly.rounds.length + " rounds, " +
+        weekly.new_companies.length + " new companies, " + weekly.exits.length + " exits, " + weekly.hiring.length + " hiring" + (gtm ? ", GTM section" : "") };
+    }).rows > 0;
+  } catch (e) {
+    sendOwnerMail_("Israel Startup Digest: not prepared", "This week's digest could not be prepared, so nothing was sent:\n\n" +
+      String(e && e.message ? e.message : e) + "\n\nSee the QA & Run Logs tab.");
+    return;
   }
-  var content = AtlasDigest.digestContent(data, deckUrl);
-  writeDigestContent_(content);
-  log_("digest_prepare", "ok", null, 0, "digest for " + content.week + ", release " + content.batch_id);
-  return true;
+  if (ready) sendDigestSafely_();
+}
+
+/** GET /api/digest/weekly: public data only; the request carries nothing about subscribers. */
+function fetchWeeklyDigestData_() {
+  var base = prop_("ATLAS_API_BASE", DEFAULT_ATLAS_API_BASE);
+  var res = UrlFetchApp.fetch(base + "/api/digest/weekly", { muteHttpExceptions: true, headers: { Accept: "application/json" } });
+  if (res.getResponseCode() !== 200) throw new Error("Atlas /api/digest/weekly answered HTTP " + res.getResponseCode());
+  var weekly;
+  try { weekly = AtlasDigest.parseWeekly(JSON.parse(res.getContentText())); } catch (e) { weekly = null; }
+  if (!weekly) throw new Error("Atlas /api/digest/weekly returned an unexpected answer (schema " + AtlasDigest.SCHEMA_VERSION + " expected)");
+  return weekly;
+}
+
+function digestOptions_(weekly) {
+  var today = Utilities.formatDate(new Date(), DIGEST_TZ_, "yyyy-MM-dd");
+  var from = Date.parse(weekly.window.from);
+  return {
+    atlasBase: prop_("ATLAS_API_BASE", DEFAULT_ATLAS_API_BASE),
+    weekOf: isNaN(from) ? today : Utilities.formatDate(new Date(from), DIGEST_TZ_, "yyyy-MM-dd"),
+    week: AtlasDigest.weekId(today),
+  };
 }
 
 /** One-time trigger target: the next part of this week's sending (after the quota or time limit). */
@@ -281,7 +313,7 @@ function sendDigestSafely_() {
   } catch (e) {
     var msg = String(e && e.message ? e.message : e);
     log_("digest_send", "error", null, 0, msg);
-    sendOwnerMail_("GTM Signals digest: sending stopped", "Sending the weekly digest stopped with an error:\n\n" + msg + "\n\nSee the QA & Run Logs tab.");
+    sendOwnerMail_("Israel Startup Digest: sending stopped", "Sending the weekly digest stopped with an error:\n\n" + msg + "\n\nSee the QA & Run Logs tab.");
   }
 }
 
@@ -320,7 +352,7 @@ function sendDigestBatch_() {
     var left = AtlasDigest.recipients(readSubscribers_().rows, week).length;
     if (left > 0 && stopped === "quota") {
       scheduleDigestContinue_(true);
-      sendOwnerMail_("GTM Signals digest: daily mail quota reached",
+      sendOwnerMail_("Israel Startup Digest: daily mail quota reached",
         sent + " sent, " + left + " left. The rest go out tomorrow at 09:00 Israel time (same week only).");
     } else if (left > 0 && stopped === "time") {
       scheduleDigestContinue_(false);

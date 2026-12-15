@@ -45,6 +45,7 @@ export const companies = sqliteTable("companies", {
   hiddenReason: text("hidden_reason"),
   taglineSource: text("tagline_source"), // URL the tagline was read from (official homepage)
   sectorSource: text("sector_source"), // how the sector was set: "rules:<url>", "gemini:<url>", "event", "manual"
+  createdAt: text("created_at"), // when the atlas added it; null for companies added before 2026-12-15 (never guessed)
   updatedAt: text("updated_at").notNull(),
 });
 
@@ -143,6 +144,7 @@ export const acquisitions = sqliteTable("acquisitions", {
   exitType: text("exit_type").notNull().default("Acquisition"), // Acquisition | IPO
   summary: text("summary"),
   sourceUrl: text("source_url"),
+  createdAt: text("created_at"), // when the atlas added it; null for exits added before 2026-12-15 (never guessed)
 });
 
 export const jobPostings = sqliteTable(

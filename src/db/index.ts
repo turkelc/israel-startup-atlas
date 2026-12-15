@@ -199,6 +199,8 @@ function initializeTables(sqlite: Database.Database) {
   sqlite.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);");
   addColumn("companies", "tagline_source", "TEXT");
   addColumn("companies", "sector_source", "TEXT");
+  addColumn("companies", "created_at", "TEXT"); // Turso: data/migrations/2026-12-15-created-at
+  addColumn("acquisitions", "created_at", "TEXT");
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS investor_aliases (
       alias_key TEXT PRIMARY KEY,
