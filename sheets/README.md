@@ -95,6 +95,21 @@ Release tab (checksum-verified, never drafts); the week's funding rounds and new
 Scopes added for these two features: `presentations`, `drive.file` (only files the script created),
 `forms`, `script.send_mail`, `userinfo.email`.
 
+## Nightly start and morning health check
+- **Admin → Install all triggers**: installs, Israel time, 03:00 `nightlyDispatch`, 07:00 `dailyRefresh`,
+  08:00 `morningHealthCheck` and Mondays 09:00 `weeklyReportTrigger` (each replaced if it was there).
+- `nightlyDispatch` starts the Atlas workflow `nightly.yml` on `main` (GitHub `workflow_dispatch`). It needs the Script
+  Property `GITHUB_DISPATCH_TOKEN`: a fine-grained GitHub token for this repository only, with **Actions: Read and
+  write** and nothing else, set by hand (never in code, the sheet or logs). A failed start mails the owner. GitHub's
+  own schedule stays as a fallback; the workflow skips itself when today's run already succeeded.
+- `morningHealthCheck` reads the Atlas `GET /api/health` (public data: step times, counts, hidden companies with the
+  article that named them) and the installed triggers. It mails the owner only when the last nightly run is older
+  than 26 hours, a step failed, a trigger or the token is missing, the 03:00 start failed, or a company was newly
+  hidden because its Israeli origin is not confirmed. A quiet morning sends nothing.
+- The weekly report email (owner only) ends with the list of companies still hidden for that reason.
+- Logic: `src/core/health.js` (tested); triggers and requests: `src/app/health.js`. Whitelisted host added:
+  `https://api.github.com/`.
+
 ## Weekly Israel Startup Digest by email
 A subscriber-facing weekly email, separate from the Slides report (which stays the owner's).
 - **Admin → Create digest forms** (once; re-running keeps the forms): creates the subscribe form (email + a

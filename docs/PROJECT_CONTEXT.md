@@ -100,9 +100,16 @@ tab has an "Exit" column with Acquisition / IPO badges, no Status column), Inves
 - Vercel env vars: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `DISABLE_AUTO_SYNC=1`, `NEXT_PUBLIC_GA_ID`
 - `src/middleware.ts`: on Vercel blocks /sync, /api/sync, /api/deals, /api/extract-deal, /api/cron and every
   non-GET API request (prevents vandalism)
-- GitHub Actions `.github/workflows/nightly.yml` (03:17 Israel time, plus manual "Run workflow"):
-  `npm run nightly` (`scripts/nightly.ts`) → news → deal extraction → enrich new companies → verify 40
-  pending rounds → website fixes → logos → funding history (10 companies) → board discovery → jobs.
+- GitHub Actions `.github/workflows/nightly.yml`: started at 03:00 Israel time by the operations sheet
+  (Apps Script `nightlyDispatch`, workflow_dispatch with the `GITHUB_DISPATCH_TOKEN` Script Property), because
+  GitHub's own 01:17 UTC schedule (kept as a fallback) started 13–19 hours late. One run at a time; a run skips
+  when today's run already succeeded (manual "Run workflow" with "force" overrides).
+  `npm run nightly` (`scripts/nightly.ts`) → news (newest first, 100 per feed) → deal extraction (newest first,
+  ≤90 headlines) → origin check of hidden new companies (≤8 grounded searches) → enrich new companies → verify 40
+  pending rounds → website fixes → logos → funding history (10 companies) → board discovery → jobs → data
+  quality → one `nightly` row in sync_logs (each step's outcome and the news counts), read by `GET /api/health`.
+  The sheet's `morningHealthCheck` (08:00) mails the owner only when something is wrong or a company was newly
+  hidden for review.
   Repo secrets: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `GEMINI_API_KEY`
 - Gemini billing: prepaid credits (₪15, auto-reload off); paid tier includes 5,000 grounded searches/month
 

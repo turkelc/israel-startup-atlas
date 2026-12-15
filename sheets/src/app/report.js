@@ -119,7 +119,8 @@ function runWeeklyReport_() {
     baseSheet.getRange(1, 2, 3, 1).setNumberFormat("@").setValues([[url], [reportDate], [String(current.batch_id)]]);
     writeSnapshotCells_(baseSheet, AtlasReport.snapshotCells(AtlasReport.snapshot(current, reportDate)));
     SpreadsheetApp.flush();
-    sendOwnerMail_("Israel Startup Weekly: " + week, AtlasReport.emailText(data, url));
+    // The owner's email only (never the deck or the digest): new companies still hidden for review.
+    sendOwnerMail_("Israel Startup Weekly: " + week, AtlasReport.emailText(data, url) + AtlasHealth.weeklyHiddenText(fetchHealth_()));
     out.url = url;
     out.gtm = data.meta.same_batch ? null : data.inferred; // for the subscribers' digest: only a new release
     return { rows: plan.length, details: url + " · " + AtlasReport.comparisonLine(data.meta) };

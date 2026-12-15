@@ -1,22 +1,63 @@
 name: Nightly update
 
+# Two starts a night, one run of the pipeline:
+# - the operations sheet (Apps Script) calls workflow_dispatch at 03:00 Israel time: GitHub's own schedule started
+#   13 to 19 hours late in December 2026;
+# - this schedule stays as the fallback.
+# Runs never overlap (concurrency), and a run skips the pipeline when one already succeeded today (Israel time),
+# unless it was started by hand with "force".
 on:
   schedule:
-    - cron: "17 1 * * *" # every night at 01:17 UTC (03:17 in Israel)
-  workflow_dispatch: {} # "Run workflow" button in the Actions tab
+    - cron: "17 1 * * *" # 01:17 UTC (03:17 in Israel); in practice GitHub starts it much later
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Run even if tonight's update already succeeded"
+        type: boolean
+        default: false
+
+concurrency:
+  group: nightly-update
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
 
 jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Skip if today's update already succeeded
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          if [ "$FORCE" = "true" ]; then echo "skip=false" >> "$GITHUB_OUTPUT"; echo "Forced run."; exit 0; fi
+          today=$(TZ=Asia/Jerusalem date +%F)
+          since=$(date -u -d "TZ=\"Asia/Jerusalem\" $today 00:00" +%Y-%m-%dT%H:%M:%SZ)
+          done=$(gh api -X GET "repos/${{ github.repository }}/actions/workflows/nightly.yml/runs" \
+            -f status=success -f created=">=$since" -f per_page=20 \
+            --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }})] | length")
+          if [ "${done:-0}" -gt 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Today's update ($today, Israel time) already succeeded: nothing to do."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.gate.outputs.skip != 'true'
+        uses: actions/checkout@v4
+      - if: steps.gate.outputs.skip != 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm run nightly
+      - if: steps.gate.outputs.skip != 'true'
+        run: npm ci
+      - if: steps.gate.outputs.skip != 'true'
+        run: npm run nightly
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
