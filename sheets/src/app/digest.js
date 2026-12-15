@@ -1,12 +1,14 @@
 /**
- * The weekly Israel Startup Digest by email (double opt-in). Decisions live in core/digest.js; this file runs them.
+ * The weekly Israel Startup Digest by email (single opt-in). Decisions live in core/digest.js; this file runs them.
  *
- * Admin → Create digest forms: the subscribe form (linked from /signals as DIGEST_FORM_URL), the manage form
- * (confirm or unsubscribe, opened only from links in our emails), their triggers and the Subscribers tab.
+ * Admin → Create digest forms: the subscribe form (linked from the Atlas as DIGEST_FORM_URL), the manage form
+ * (unsubscribe, opened only from links in our emails), their triggers and the Subscribers tab. Re-running it keeps
+ * the forms and refreshes their texts.
  *
- * onDigestSubscribe: a pending row and one confirmation email (limits in AtlasDigest.LIMITS); the form response is
- * deleted once handled. onDigestManage: confirm → active + welcome email; unsubscribe → the address is replaced by
- * its hash. The Monday trigger builds the "Israel Startup Digest" from the Atlas (/api/digest/weekly; skipped in a
+ * onDigestSubscribe: an active row and one welcome email whose only link is Unsubscribe (limits in
+ * AtlasDigest.LIMITS); the form response is deleted once handled. onDigestManage: unsubscribe → the address is
+ * replaced by its hash (a confirm link from the double opt-in era still activates its pending row).
+ * Admin → Activate pending subscribers: a one-time command for rows left pending by the double opt-in. The Monday trigger builds the "Israel Startup Digest" from the Atlas (/api/digest/weekly; skipped in a
  * week with no new round and no exit) and sends it to active subscribers, but only while DIGEST_ENABLED is "yes". Nothing in the code sets it to
  * "yes" except enableDigestSending, an Admin menu command that asks for confirmation.
  *
@@ -31,10 +33,12 @@ function createDigestForms() {
     var props = PropertiesService.getScriptProperties();
     var subscribe = openForm_(props.getProperty("DIGEST_SUBSCRIBE_FORM_ID")) || buildSubscribeForm_();
     var manage = openForm_(props.getProperty("DIGEST_MANAGE_FORM_ID")) || buildManageForm_();
+    subscribeFormTexts_(subscribe);
+    manage.setDescription("Opened from the Unsubscribe link in an Israel Startup Digest email. Press Submit to unsubscribe.")
+      .setConfirmationMessage("Done. If you unsubscribed, you will get no more digest emails.");
     props.setProperty("DIGEST_SUBSCRIBE_FORM_ID", subscribe.getId());
     props.setProperty("DIGEST_MANAGE_FORM_ID", manage.getId());
     if (!props.getProperty("DIGEST_TOKEN_SECRET")) props.setProperty("DIGEST_TOKEN_SECRET", Utilities.getUuid() + Utilities.getUuid());
-    props.setProperty("DIGEST_CONFIRM_TEMPLATE", manageTemplate_(manage, AtlasDigest.ACTIONS.confirm));
     props.setProperty("DIGEST_UNSUBSCRIBE_TEMPLATE", manageTemplate_(manage, AtlasDigest.ACTIONS.unsubscribe));
     props.setProperty("DIGEST_MANAGE_FORM_URL", manage.getPublishedUrl());
     if (props.getProperty("DIGEST_ENABLED") === null) props.setProperty("DIGEST_ENABLED", "no");
@@ -70,14 +74,19 @@ function baseFormSettings_(form) {
 function buildSubscribeForm_() {
   var F = AtlasDigest.FIELDS;
   var form = FormApp.create("Israel Startup Digest – weekly email from the Israel Startup Atlas");
-  form.setDescription("A weekly email with new funding rounds, new startups, exits and hiring growth in Israeli tech, each with its source. " +
-    "It arrives on Mondays in weeks with new funding rounds or exits. We first send one email to confirm the address. " +
-    "Your address is used only for this email and you can unsubscribe from any digest.")
-    .setConfirmationMessage("Thank you. If this address is not subscribed yet, a confirmation email is on its way. Open it and confirm to start the digest.");
+  subscribeFormTexts_(form);
   form.addTextItem().setTitle(F.email).setRequired(true)
     .setValidation(FormApp.createTextValidation().requireTextIsEmail().setHelpText("An email address").build());
   form.addCheckboxItem().setTitle(F.consent).setChoiceValues([AtlasDigest.CONSENT]).setRequired(true);
   return baseFormSettings_(form);
+}
+
+/** The subscribe form's texts (single opt-in), set on new and existing forms. */
+function subscribeFormTexts_(form) {
+  form.setDescription("A weekly email with new funding rounds, new startups, exits and hiring growth in Israeli tech, each with its source. " +
+    "It arrives on Mondays in weeks with new funding rounds or exits. Your address is used only for this email, and every email has an Unsubscribe link.")
+    .setConfirmationMessage("Thank you, you are subscribed. A welcome email is on its way.");
+  return form;
 }
 
 function buildManageForm_() {
@@ -116,12 +125,33 @@ function enableDigestSending() {
   var ui = SpreadsheetApp.getUi();
   var active = readSubscribers_().rows.filter(function (r) { return r.status === AtlasDigest.STATUS.active; }).length;
   var answer = ui.alert("Enable digest sending?",
-    "The Israel Startup Digest will go to " + active + " confirmed subscriber(s) every Monday with a new funding round or exit.\n\nTurn sending on?",
+    "The Israel Startup Digest will go to " + active + " active subscriber(s) every Monday with a new funding round or exit.\n\nTurn sending on?",
     ui.ButtonSet.YES_NO);
   if (answer !== ui.Button.YES) { toast_("Digest sending unchanged."); return; }
   PropertiesService.getScriptProperties().setProperty("DIGEST_ENABLED", "yes");
   log_("digest_enable", "ok", active, 0, "sending on");
   toast_("Digest sending is on.");
+}
+
+/**
+ * Admin, one time: rows left pending by the double opt-in become active (no email is sent). Asks first. The flow no
+ * longer creates pending rows, so a second run finds none.
+ */
+function activatePendingSubscribers() {
+  var ui = SpreadsheetApp.getUi();
+  var list = readSubscribers_();
+  var pending = list.rows.filter(function (r) { return r.status === AtlasDigest.STATUS.pending && AtlasDigest.isEmail(AtlasDigest.normEmail(r.email)); });
+  if (!pending.length) { toast_("No pending subscribers."); return; }
+  var answer = ui.alert("Activate pending subscribers?",
+    pending.length + " subscriber(s) asked for the digest but did not confirm under the old double opt-in. Make them active? No email is sent now; they get the next digest, with its Unsubscribe link.",
+    ui.ButtonSet.YES_NO);
+  if (answer !== ui.Button.YES) { toast_("Nothing changed."); return; }
+  var iso = new Date().toISOString();
+  pending.forEach(function (r) {
+    updateSubscriber_(list.sh, r, { status: AtlasDigest.STATUS.active, confirmed_at: iso, updated_at: iso });
+  });
+  log_("digest_activate_pending", "ok", pending.length, 0, "pending → active (one-time, single opt-in)");
+  toast_(pending.length + " subscriber(s) are now active.");
 }
 
 /** Admin: turn sending off and cancel any scheduled continuation. */
@@ -155,7 +185,7 @@ function formAnswers_(response) {
   return out;
 }
 
-/** Subscribe form trigger: a pending row and one confirmation email, then the response is deleted from the form. */
+/** Subscribe form trigger: an active row and one welcome email (only link: Unsubscribe), then the response is deleted. */
 function onDigestSubscribe(e) {
   var lock = LockService.getDocumentLock();
   if (!lock.tryLock(30000)) throw new Error("Digest subscribe handler busy; the response stays in the form.");
@@ -164,34 +194,35 @@ function onDigestSubscribe(e) {
     var sub = AtlasDigest.parseSubscribe(formAnswers_(e.response));
     var now = Date.now();
     var list = readSubscribers_();
-    expirePending_(list, now);
-    var dayKey = "DIGEST_CONFIRMS_" + Utilities.formatDate(new Date(), DIGEST_TZ_, "yyyy-MM-dd");
-    var confirmsToday = Number(getState_(dayKey) || 0);
-    var decision = AtlasDigest.screenSubscribe(sub, list.rows, confirmsToday, now);
+    var dayKey = "DIGEST_WELCOMES_" + Utilities.formatDate(new Date(), DIGEST_TZ_, "yyyy-MM-dd");
+    var welcomesToday = Number(getState_(dayKey) || 0);
+    var decision = AtlasDigest.screenSubscribe(sub, list.rows, welcomesToday, now, AtlasDigest.isEmail(sub.email) ? sha256Hex_(sub.email) : null);
     reason = decision.reason;
-    if (decision.action === "new" || decision.action === "resend") {
+    if (decision.action === "new" || decision.action === "activate") {
       var nonce = Utilities.getUuid();
       var token = tokenFor_(nonce);
       var iso = new Date(now).toISOString();
+      var unsub = AtlasDigest.manageUrl(prop_("DIGEST_UNSUBSCRIBE_TEMPLATE", ""), token);
+      if (!unsub) throw new Error("DIGEST_UNSUBSCRIBE_TEMPLATE is missing. Run Admin → Create digest forms.");
       var row;
       if (decision.action === "new") {
-        row = { subscriber_id: "S-" + Utilities.getUuid().slice(0, 8), email: sub.email, status: AtlasDigest.STATUS.pending, consent_text: AtlasDigest.CONSENT,
-          subscribed_at: iso, confirm_sent_at: "", confirmed_at: "", unsubscribed_at: "", token_hash: sha256Hex_(token), token_nonce: nonce, last_sent_week: "", updated_at: iso };
+        row = { subscriber_id: "S-" + Utilities.getUuid().slice(0, 8), email: sub.email, status: AtlasDigest.STATUS.active, consent_text: AtlasDigest.CONSENT,
+          subscribed_at: iso, confirm_sent_at: "", confirmed_at: iso, unsubscribed_at: "", token_hash: sha256Hex_(token), token_nonce: nonce, last_sent_week: "", updated_at: iso };
         list.sh.appendRow(AtlasDigest.HEADER.map(function (k) { return asText_(row[k]); }));
         row._row = list.sh.getLastRow();
       } else {
         row = decision.row;
-        updateSubscriber_(list.sh, row, { token_hash: sha256Hex_(token), token_nonce: nonce, updated_at: iso });
+        var changes = { status: AtlasDigest.STATUS.active, confirmed_at: iso, token_hash: sha256Hex_(token), token_nonce: nonce, updated_at: iso };
+        updateSubscriber_(list.sh, row, changes);
+        Object.keys(changes).forEach(function (k) { row[k] = changes[k]; });
       }
-      var url = AtlasDigest.manageUrl(prop_("DIGEST_CONFIRM_TEMPLATE", ""), token);
-      if (!url) throw new Error("DIGEST_CONFIRM_TEMPLATE is missing. Run Admin → Create digest forms.");
-      if (sendSubscriberMail_(row, "confirm", AtlasDigest.confirmEmail(url, prop_("ATLAS_API_BASE", DEFAULT_ATLAS_API_BASE)))) {
-        updateSubscriber_(list.sh, row, { confirm_sent_at: iso });
-        setState_(dayKey, confirmsToday + 1);
-        outcome = "ok";
-        reason = decision.action === "new" ? "confirmation sent" : "confirmation sent again";
+      outcome = "ok";
+      if (sendSubscriberMail_(row, "welcome", AtlasDigest.welcomeEmail(unsub))) {
+        updateSubscriber_(list.sh, row, { confirm_sent_at: iso }); // the welcome's time (column name kept)
+        setState_(dayKey, welcomesToday + 1);
+        reason = (decision.action === "new" ? "subscribed" : "pending → active") + ", welcome sent (" + row.subscriber_id + ")";
       } else {
-        reason = "mail quota low: confirmation not sent (the address can try again)";
+        reason = (decision.action === "new" ? "subscribed" : "pending → active") + ", welcome not sent: mail quota low (" + row.subscriber_id + ")";
       }
     }
     deleteFormResponse_(e);
@@ -230,7 +261,7 @@ function onDigestManage(e) {
           reason = req.action + " → " + row.status + " (" + row.subscriber_id + ")";
           if (r.welcome) {
             var unsub = AtlasDigest.manageUrl(prop_("DIGEST_UNSUBSCRIBE_TEMPLATE", ""), req.token);
-            if (unsub && !sendSubscriberMail_(row, "welcome", AtlasDigest.welcomeEmail(unsub, prop_("ATLAS_API_BASE", DEFAULT_ATLAS_API_BASE)))) reason += ", welcome not sent (quota)";
+            if (unsub && !sendSubscriberMail_(row, "welcome", AtlasDigest.welcomeEmail(unsub))) reason += ", welcome not sent (quota)";
           }
         }
       }
@@ -259,8 +290,6 @@ function runWeeklyDigest_(gtm) {
   var ready = false;
   try {
     ready = withLock_("digest_prepare", function () {
-      var list = readSubscribers_(true);
-      if (list) expirePending_(list, Date.now());
       var weekly = fetchWeeklyDigestData_();
       if (!AtlasDigest.shouldSend(weekly)) {
         writeDigestContent_(null);
@@ -418,16 +447,6 @@ function updateSubscriber_(sh, row, changes) {
     var col = AtlasDigest.HEADER.indexOf(k);
     if (col === -1) throw new Error("unknown subscriber column " + k);
     sh.getRange(row._row, col + 1).setValue(asText_(changes[k]));
-  });
-}
-
-/** Pending rows older than 7 days become expired; their address is replaced by its hash. */
-function expirePending_(list, nowMs) {
-  var iso = new Date(nowMs).toISOString();
-  AtlasDigest.expiredPending(list.rows, nowMs).forEach(function (r) {
-    var changes = { status: AtlasDigest.STATUS.expired, email: "sha256:" + sha256Hex_(AtlasDigest.normEmail(r.email)), token_nonce: "", updated_at: iso };
-    updateSubscriber_(list.sh, r, changes);
-    Object.keys(changes).forEach(function (k) { r[k] = changes[k]; });
   });
 }
 

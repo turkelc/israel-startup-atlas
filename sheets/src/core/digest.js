@@ -3,9 +3,11 @@
  * Node). Its data comes from the Atlas (GET /api/digest/weekly: rounds, new companies, exits, hiring growth, all
  * sourced) plus a short GTM section from the approved Growth Signals release. The Slides report is separate.
  *
- * Subscriptions are double opt-in, through two Google Forms: the subscribe form (email + consent) and the manage
- * form (token + action: confirm or unsubscribe). Nothing here sends mail or touches a sheet; the app layer does,
- * with the decisions made here. A subscriber's token is an HMAC of a random nonce (see formatToken); the tab stores
+ * Subscribing is single opt-in: the subscribe form (email + a required consent box) makes the address active at once
+ * and sends one welcome email whose only link is Unsubscribe. The manage form (token + action) handles unsubscribes
+ * (and confirmations from links sent before single opt-in). Limits: one welcome per address per 24 hours and a daily
+ * total; past them the request is ignored (nothing is stored). Nothing here sends mail or touches a sheet; the app
+ * layer does, with the decisions made here. A subscriber's token is an HMAC of a random nonce (see formatToken); the tab stores
  * the nonce and the token's SHA-256 hash, never the token.
  *
  * Privacy: email addresses exist only in the Subscribers tab. An unsubscribed or expired row keeps only a hash of
@@ -18,7 +20,8 @@ var AtlasDigest = (function () {
   var STATUS = { pending: "pending", active: "active", unsubscribed: "unsubscribed", expired: "expired" };
   var HEADER = ["subscriber_id", "email", "status", "consent_text", "subscribed_at", "confirm_sent_at", "confirmed_at", "unsubscribed_at",
     "token_hash", "token_nonce", "last_sent_week", "updated_at"];
-  var LIMITS = { confirmPerEmailHours: 24, confirmsPerDay: 20, pendingDays: 7, quotaReserve: 10, roundItems: 15, sectionItems: 8, inferredItems: 5 };
+  // confirm_sent_at keeps its column name (the tab exists) and records when the welcome email was sent.
+  var LIMITS = { welcomePerEmailHours: 24, welcomesPerDay: 20, pendingDays: 7, quotaReserve: 10, roundItems: 15, sectionItems: 8, inferredItems: 5 };
   var NAME = "Israel Startup Digest";
   var SCHEMA_VERSION = 1; // of /api/digest/weekly
   var HOUR = 3600000, DAY = 24 * HOUR;
@@ -50,19 +53,21 @@ var AtlasDigest = (function () {
 
   /**
    * What to do with a subscribe submission. rows: [{ email, status, confirm_sent_at }] from the Subscribers tab;
-   * confirmsToday: confirmation emails sent today. Returns { action: "new" | "resend" | "ignore", reason, row? }.
-   * An address that is already active gets no email (and the response does not say whether it is subscribed).
+   * welcomesToday: welcome emails sent today; emailHash: SHA-256 of the address (rows that left keep only it).
+   * Returns { action: "new" | "activate" | "ignore", reason, row? }. "activate" is a row still pending from the
+   * double opt-in era. An address that is already active gets no email (and the answer does not say so).
    */
-  function screenSubscribe(sub, rows, confirmsToday, nowMs) {
+  function screenSubscribe(sub, rows, welcomesToday, nowMs, emailHash) {
     if (!isEmail(sub.email)) return { action: "ignore", reason: "invalid email" };
     if (!sub.consent) return { action: "ignore", reason: "no consent" };
-    var mine = rows.filter(function (r) { return normEmail(r.email) === sub.email && (r.status === STATUS.pending || r.status === STATUS.active); });
+    var hashed = emailHash ? "sha256:" + emailHash : null;
+    var mine = rows.filter(function (r) { return normEmail(r.email) === sub.email || (hashed && str(r.email) === hashed); });
     if (mine.some(function (r) { return r.status === STATUS.active; })) return { action: "ignore", reason: "already active" };
-    var pending = mine[0] || null;
-    var sent = pending ? ms(pending.confirm_sent_at) : null;
-    if (sent !== null && nowMs - sent < LIMITS.confirmPerEmailHours * HOUR) return { action: "ignore", reason: "confirmation already sent in the last 24 hours" };
-    if (confirmsToday >= LIMITS.confirmsPerDay) return { action: "ignore", reason: "daily confirmation limit reached" };
-    return pending ? { action: "resend", reason: "", row: pending } : { action: "new", reason: "" };
+    var recent = mine.some(function (r) { var t = ms(r.confirm_sent_at); return t !== null && nowMs - t < LIMITS.welcomePerEmailHours * HOUR; });
+    if (recent) return { action: "ignore", reason: "welcome already sent to this address in the last 24 hours" };
+    if (welcomesToday >= LIMITS.welcomesPerDay) return { action: "ignore", reason: "daily welcome limit reached" };
+    var pending = mine.filter(function (r) { return r.status === STATUS.pending; })[0];
+    return pending ? { action: "activate", reason: "", row: pending } : { action: "new", reason: "" };
   }
 
   /** answers of the manage form → { token, action: "confirm" | "unsubscribe" } or null. */
@@ -92,15 +97,6 @@ var AtlasDigest = (function () {
       return { changes: { status: STATUS.unsubscribed, email: "sha256:" + emailHash, unsubscribed_at: iso, updated_at: iso } };
     }
     return { changes: null, reason: "unknown action" };
-  }
-
-  /** Pending rows whose confirmation is older than 7 days. */
-  function expiredPending(rows, nowMs) {
-    return rows.filter(function (r) {
-      var sent = ms(r.confirm_sent_at);
-      if (sent === null) sent = ms(r.subscribed_at); // the confirmation was not sent (quota): counted from the request
-      return r.status === STATUS.pending && (sent === null || nowMs - sent > LIMITS.pendingDays * DAY);
-    });
   }
 
   /**
@@ -205,7 +201,6 @@ var AtlasDigest = (function () {
   // ---------------------------------------------------------------------------------------------------------
   // Content
 
-  var FOOTER_TEXT = "You get this email because you subscribed to the weekly Israel Startup Digest of the Israel Startup Atlas and confirmed it.";
 
   function layout(title, bodyHtml, footerHtml) {
     return '<div style="font-family:Arial,Helvetica,sans-serif;color:#0f172a;max-width:640px;margin:0 auto;line-height:1.45">' +
@@ -223,38 +218,17 @@ var AtlasDigest = (function () {
     return '<div style="width:32px;height:32px;line-height:32px;border-radius:16px;background:#0B1F44;color:#fff;font-size:12px;font-weight:bold;text-align:center">' + esc(i.initials) + "</div>";
   }
 
-  /** The confirmation request (the only email an unconfirmed address ever gets). */
-  function confirmEmail(confirmUrl, atlasBase) {
-    var text = [
-      "Please confirm your subscription to the weekly Israel Startup Digest of the Israel Startup Atlas:",
-      confirmUrl,
-      "",
-      "Open the link and press Submit. If you did not ask for this, ignore this email: you will not hear from us again.",
-      "The link expires in " + LIMITS.pendingDays + " days.",
-      "",
-      atlasBase + "/",
-    ].join("\n");
-    var html = layout("Confirm your subscription",
-      "<p>Please confirm your subscription to the weekly Israel Startup Digest.</p>" +
-      '<p><a href="' + esc(confirmUrl) + '" style="display:inline-block;background:#2563EB;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:bold">Confirm my subscription</a></p>' +
-      "<p>Open the link and press Submit. If you did not ask for this, ignore this email: you will not hear from us again. The link expires in " + LIMITS.pendingDays + " days.</p>",
-      link(atlasBase + "/", "Israel Startup Atlas"));
-    return { subject: "Confirm your " + NAME + " subscription", text: text, html: html };
-  }
-
-  function welcomeEmail(unsubscribeUrl, atlasBase) {
+  /** The welcome email, sent right after subscribing. Its only link is Unsubscribe. */
+  function welcomeEmail(unsubscribeUrl) {
     var text = [
       "You are subscribed to the weekly Israel Startup Digest of the Israel Startup Atlas.",
       "It arrives on Mondays in weeks with new funding rounds or exits: rounds, new startups, exits and hiring growth, each with its source.",
       "",
-      atlasBase + "/",
-      "",
-      "Unsubscribe anytime: " + unsubscribeUrl,
+      "Unsubscribe: " + unsubscribeUrl,
     ].join("\n");
     var html = layout("You are subscribed",
-      "<p>You will get the Israel Startup Digest on Mondays in weeks with new funding rounds or exits: rounds, new startups, exits and hiring growth, each with its source.</p>" +
-      "<p>" + link(atlasBase + "/", "Open the Israel Startup Atlas") + "</p>",
-      esc(FOOTER_TEXT) + " " + link(unsubscribeUrl, "Unsubscribe"));
+      "<p>You will get the Israel Startup Digest on Mondays in weeks with new funding rounds or exits: rounds, new startups, exits and hiring growth, each with its source.</p>",
+      link(unsubscribeUrl, "Unsubscribe"));
     return { subject: "Welcome to the " + NAME, text: text, html: html };
   }
 
@@ -329,7 +303,7 @@ var AtlasDigest = (function () {
     }
     html = layout(subject, '<p style="margin:0;font-size:13px;color:#475569">' + esc(intro) + "</p>" + html +
       '<p style="margin-top:18px">' + link(base + "/", "Open the Israel Startup Atlas") + "</p>",
-      esc(FOOTER_TEXT) + " " + link("{{unsubscribe_url}}", "Unsubscribe"));
+      link("{{unsubscribe_url}}", "Unsubscribe"));
 
     var text = [subject, "", intro];
     sections.forEach(function (s) {
@@ -346,7 +320,7 @@ var AtlasDigest = (function () {
       inferred.forEach(function (i) { text.push("- " + i.head); });
       text.push("Growth Signals: " + signalsUrl);
     }
-    text.push("", "Israel Startup Atlas: " + base + "/", "", FOOTER_TEXT, "Unsubscribe: {{unsubscribe_url}}");
+    text.push("", "Israel Startup Atlas: " + base + "/", "", "Unsubscribe: {{unsubscribe_url}}");
     return { subject: subject, text: text.join("\n"), html: html, week: o.week };
   }
 
@@ -362,8 +336,8 @@ var AtlasDigest = (function () {
   return {
     CONSENT: CONSENT, FIELDS: FIELDS, ACTIONS: ACTIONS, STATUS: STATUS, HEADER: HEADER, LIMITS: LIMITS,
     parseSubscribe: parseSubscribe, screenSubscribe: screenSubscribe, parseManage: parseManage, applyManage: applyManage,
-    expiredPending: expiredPending, weekId: weekId, shouldSend: shouldSend, parseWeekly: parseWeekly, NAME: NAME, SCHEMA_VERSION: SCHEMA_VERSION, planSends: planSends, recipients: recipients,
-    manageUrl: manageUrl, formatToken: formatToken, confirmEmail: confirmEmail, welcomeEmail: welcomeEmail, digestContent: digestContent, personalize: personalize,
+    weekId: weekId, shouldSend: shouldSend, parseWeekly: parseWeekly, NAME: NAME, SCHEMA_VERSION: SCHEMA_VERSION, planSends: planSends, recipients: recipients,
+    manageUrl: manageUrl, formatToken: formatToken, welcomeEmail: welcomeEmail, digestContent: digestContent, personalize: personalize,
     isEmail: isEmail, isToken: isToken, normEmail: normEmail, esc: esc,
   };
 })();

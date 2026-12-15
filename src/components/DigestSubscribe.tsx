@@ -2,12 +2,14 @@ import { Mail } from "lucide-react";
 import { digestFormUrl } from "@/lib/digest-form";
 
 const PITCH = "Israel Startup Digest: weekly funding rounds, new startups and exits, every Monday";
+/** The line under the hero buttons. */
+export const DIGEST_LINE = "Weekly funding rounds, new startups and exits, every Monday";
 
 /**
  * Subscribe to the weekly Israel Startup Digest (a Google Form, DIGEST_FORM_URL). Renders nothing when the form link
- * is not set. banner: the home page; compact: above the funding rounds list; link: the site footer.
+ * is not set. hero: the home page hero (with DIGEST_LINE below it); compact: above the funding rounds list; link: the site footer.
  */
-export function DigestSubscribe({ variant }: { variant: "banner" | "compact" | "link" }) {
+export function DigestSubscribe({ variant }: { variant: "hero" | "compact" | "link" }) {
   const url = digestFormUrl();
   if (!url) return null;
   const a = { href: url, target: "_blank", rel: "noopener noreferrer" };
@@ -32,17 +34,10 @@ export function DigestSubscribe({ variant }: { variant: "banner" | "compact" | "
     );
   }
 
+  // hero: a secondary (outline) button beside "Explore Directory" on the home page
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5 bg-white border border-blue-100 rounded-xl px-5 py-4 shadow-sm">
-      <div className="flex items-center gap-3 flex-1 min-w-0">
-        <div className="w-9 h-9 rounded-lg bg-blue-50 flex items-center justify-center shrink-0">
-          <Mail className="w-[18px] h-[18px] text-blue-600" aria-hidden />
-        </div>
-        <p className="text-sm font-medium text-slate-800">{PITCH}</p>
-      </div>
-      <a {...a} className="self-start sm:self-auto shrink-0 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-sm font-semibold text-white">
-        Subscribe
-      </a>
-    </div>
+    <a {...a} className="px-4 py-2 rounded-lg border border-white/40 hover:border-white hover:bg-white/10 text-xs font-semibold text-white transition-colors inline-flex items-center gap-1.5">
+      <Mail className="w-3.5 h-3.5" aria-hidden /> Subscribe to weekly digest
+    </a>
   );
 }

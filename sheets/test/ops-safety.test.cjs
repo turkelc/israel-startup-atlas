@@ -46,8 +46,16 @@ test("email: MailApp.sendEmail in two functions only: the owner, and one checked
   assert.match(send, /MailApp\.sendEmail\(message\)/);
   const sub = body("sendSubscriberMail_");
   assert.match(sub, /MailApp\.sendEmail\(\{ to: to,/);
-  assert.match(sub, /kind === "confirm" \? row\.status === S\.pending : \(kind === "welcome" \|\| kind === "digest"\) && row\.status === S\.active/,
-    "a confirmation only to a pending row, anything else only to a confirmed one");
+  assert.match(sub, /var allowed = \(kind === "welcome" \|\| kind === "digest"\) && row\.status === S\.active;/,
+    "a welcome or a digest, and only to an active row");
+  // Single opt-in: the subscribe trigger sends only the welcome; the one-time activation asks first and sends nothing.
+  const subscribe = body("onDigestSubscribe");
+  assert.deepEqual([...subscribe.matchAll(/sendSubscriberMail_\(row, "(\w+)"/g)].map((m) => m[1]), ["welcome"]);
+  assert.match(subscribe, /AtlasDigest\.welcomeEmail\(unsub\)/, "the welcome carries only the Unsubscribe link");
+  const activate = body("activatePendingSubscribers");
+  assert.match(activate, /ui\.ButtonSet\.YES_NO\);\s*if \(answer !== ui\.Button\.YES\) \{[^}]*return; \}/, "asks before changing anything");
+  assert.ok(!/sendSubscriberMail_|MailApp|sendOwnerMail_/.test(activate), "activation sends no email");
+  assert.ok(!/activatePendingSubscribers\(/.test(allOps.replace("function activatePendingSubscribers(", "")), "only from the menu");
   assert.match(sub, /getRemainingDailyQuota\(\) <= AtlasDigest\.LIMITS\.quotaReserve\) return false/, "keeps the quota reserve");
   assert.match(sub, /catch \(e\) \{\s*throw new Error\("sending to subscriber " \+ row\.subscriber_id \+ " failed"\)/, "errors carry the id, not the address");
   assert.ok(!/\b(cc|bcc|replyTo)\b/.test(send + sub), "no other recipients");
