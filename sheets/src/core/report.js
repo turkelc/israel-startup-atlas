@@ -195,6 +195,12 @@ var AtlasReport = (function () {
       roles.sort(function (a, b) { return byName(a.company, b.company) || (a.title < b.title ? -1 : 1); });
     }
 
+    // Company events verified this week (Part C), grouped by type in a fixed order.
+    var companyEvents = (weekly && weekly.company_events ? weekly.company_events : []).map(function (e) {
+      return { company: atlasRef(e.company), type: e.event_type, type_label: EVENT_LABELS[e.event_type] || e.event_type, text: e.text,
+        date: e.event_date, review: e.verified_by === "review", sources: e.source_url ? [e.source_url] : [] };
+    }).sort(function (a, b) { return EVENT_ORDER.indexOf(a.type) - EVENT_ORDER.indexOf(b.type) || byName(a.company, b.company); });
+
     // Tier changes per GTM score (a company new to the population counts as "not in last report").
     var tierChanges = [];
     if (!first) {
@@ -306,7 +312,7 @@ var AtlasReport = (function () {
         undisclosed_rounds: rounds.filter(function (r) { return !r.amount_usd; }).length,
         exec_roles: roles === null ? null : roles.length, tier12: tier12,
       },
-      observed: { new_rounds: rounds, exec_roles: roles, tier_changes: tierChanges, movers: movers, sectors: sectors },
+      observed: { new_rounds: rounds, exec_roles: roles, company_events: companyEvents, tier_changes: tierChanges, movers: movers, sectors: sectors },
       inferred: inferred,
     };
   }
@@ -360,6 +366,12 @@ var AtlasReport = (function () {
    * Layouts: title, kpi, cards, table, chart, inferred, end. A table cell is text or { text, url }.
    * A section with nothing to show is left out, except the funding rounds (the week's main content), which say so.
    */
+  var EVENT_ORDER = ["executive_appointment", "office_opening", "hiring_plan", "product_launch", "partnership", "company_acquisition", "layoff"];
+  var EVENT_LABELS = {
+    executive_appointment: "Executive appointments", office_opening: "New offices and countries", hiring_plan: "Hiring plans",
+    product_launch: "Product launches", partnership: "Partnerships", company_acquisition: "Acquisitions by the company", layoff: "Layoffs",
+  };
+
   function slidePlan(d) {
     var m = d.meta, k = d.kpis, o = d.observed, slides = [];
     var base = m.atlas_base;
@@ -396,6 +408,16 @@ var AtlasReport = (function () {
       var c2 = cap(er, er.length);
       slides.push({ layout: "table", tokens: { title: "New executive roles", note: "" },
         table: { header: ["Company", "Role", "Location", "Link"], rows: c2.rows, more: c2.more, more_text: base ? "Every open job: " + base + "/jobs" : "", empty: "No new executive roles this week." } });
+    }
+
+    // This week's company events: one table grouped by type; no slide when there are none.
+    if (o.company_events && o.company_events.length) {
+      var evRows = o.company_events.map(function (e) {
+        return [e.type_label, cellLink(e.company.name, e.company.url), e.text + (e.review ? " (approved in review)" : ""), e.sources.length ? cellLink("Source", e.sources[0]) : "–"];
+      });
+      var c4 = cap(evRows, evRows.length);
+      slides.push({ layout: "table", tokens: { title: "This week's company events", note: "" },
+        table: { header: ["Type", "Company", "Event", "Link"], rows: c4.rows, more: c4.more, more_text: "", empty: "" } });
     }
 
     if (!m.first_report) {
@@ -480,7 +502,7 @@ var AtlasReport = (function () {
     fromRelease: fromRelease, snapshot: snapshot, snapshotCells: snapshotCells, parseSnapshot: parseSnapshot,
     weeklyReportData: weeklyReportData, slidePlan: slidePlan, chartData: chartData, emailText: emailText,
     comparisonLine: comparisonLine, usd: usd, dateLabel: dateLabel, mondayOf: mondayOf, dmy: dmy, weekLabel: weekLabel, initials: initials,
-    CARDS_PER_SLIDE: CARDS_PER_SLIDE,
+    CARDS_PER_SLIDE: CARDS_PER_SLIDE, EVENT_ORDER: EVENT_ORDER, EVENT_LABELS: EVENT_LABELS,
   };
 })();
 

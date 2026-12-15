@@ -14,7 +14,7 @@ function currentBatch_() {
   if (src.hash !== getState_("BATCH_SOURCE_HASH")) throw new Error("Atlas data changed since batch " + batchId + ". Run Recalculate scores again.");
   var rules = readRules_("active");
   if (batchId.slice(batchId.lastIndexOf("-") + 1) !== rules.version) throw new Error("Active rules changed since batch " + batchId + ". Run Recalculate scores again.");
-  var batch = AtlasScoring.scoreBatch(src, rules, { asOf: getState_("BATCH_AS_OF") });
+  var batch = AtlasScoring.scoreBatch(src, rules, { asOf: getState_("BATCH_AS_OF"), approvedEvents: batchApprovedEvents_() });
   return { batchId: batchId, src: src, rules: rules, batch: batch };
 }
 

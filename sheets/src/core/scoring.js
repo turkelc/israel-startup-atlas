@@ -12,6 +12,11 @@
  *   Missing job coverage (failed, no_source, stale, unknown) is missing, never zero.
  *   A confirmed zero (the ATS answered with no jobs) is data: hiring activity is 0.
  * - Scores are not probabilities and are comparable only within the same rules version.
+ * - Company events (docs/growth-signals-discovery.md Part C) are adjustments, not weighted groups: a group whose
+ *   signal is "event:<type>[:filter]" adds weight × value points, "event_penalty:<type>" subtracts them. They are
+ *   outside the 100-weight sum, the renormalization and the coverage, so a company without events keeps its score.
+ *   value = the newest matching event's 1 − age / event_window_days (0 after the window). Only verified events, and
+ *   needs_review events approved in the sheet's Review Queue, are inputs.
  */
 var AtlasScoring = (function () {
   function deps() {
@@ -57,7 +62,34 @@ var AtlasScoring = (function () {
   // ---------------------------------------------------------------------------------------------------------
   // Observed inputs per company
 
-  function buildCompanyInputs(company, rounds, jobs, classified, rules, asOfMs) {
+  /**
+   * The events a company's scores may use: verified ones, and needs_review / expired ones approved in the Review
+   * Queue (approved: { event_id: true }), which are marked verified_by "review". Only events dated within the
+   * window before asOf (and not after it).
+   */
+  function eventInputs(events, rules, asOfMs, approved) {
+    var windowDays = Number(rules.params.event_window_days) || 90;
+    approved = approved || {};
+    return (events || [])
+      .filter(function (e) { return e.status === "verified" || (approved[e.id] && (e.status === "needs_review" || e.status === "expired")); })
+      .map(function (e) {
+        var t = parseDate(e.event_date);
+        var age = t === null ? null : (asOfMs - t) / DAY;
+        var d = e.details || {};
+        return {
+          id: e.id, type: e.event_type, date: e.event_date, text: e.text, function: d.function || null, partner: d.partner || null,
+          verified_by: e.status === "verified" ? e.verified_by : "review",
+          url: (e.sources && e.sources[0] && e.sources[0].url) || null,
+          age_days: age === null ? null : round(Math.max(0, age), 2),
+          _age: age,
+        };
+      })
+      .filter(function (e) { return e._age !== null && e._age >= -1 && e._age <= windowDays; })
+      .sort(function (a, b) { return (b.date > a.date ? 1 : b.date < a.date ? -1 : 0) || a.id - b.id; })
+      .map(function (e) { delete e._age; return e; });
+  }
+
+  function buildCompanyInputs(company, rounds, jobs, classified, rules, asOfMs, events) {
     var P = rules.params;
     var webW = Number(P.web_job_weight);
     var hasHiring = !!HIRING_DATA[company.coverage.state];
@@ -118,7 +150,20 @@ var AtlasScoring = (function () {
         web_jobs: jobs.filter(function (j, i) { return j.source === "web" && !classified[i].excluded; }).length,
       },
       exec_roles: execRoles,
+      events: events || [],
     };
+  }
+
+  /** "event:<type>[:filter]" -> { type, filter }. */
+  function eventArg(arg) {
+    var i = arg.indexOf(":");
+    return { type: (i === -1 ? arg : arg.slice(0, i)).trim(), filter: i === -1 ? "" : arg.slice(i + 1).trim() };
+  }
+
+  /** True for a group that adjusts a score instead of carrying weight in it. */
+  function isAdjustment(signal) {
+    var first = String(signal || "").split(/\s+OR\s+/)[0].trim();
+    return first.indexOf("event:") === 0 || first.indexOf("event_penalty:") === 0;
   }
 
   // ---------------------------------------------------------------------------------------------------------
@@ -224,6 +269,28 @@ var AtlasScoring = (function () {
         var yes = match(inp.tagline);
         return { value: yes ? 1 : 0, evidence: [{ type: "tagline", text: (yes ? "Inferred from tagline: " : "Tagline does not suggest it: ") + inp.tagline }], dated: null, inferred: true };
       }
+      case "event":
+      case "event_penalty": {
+        var ea = eventArg(arg);
+        var windowDays = Number(P.event_window_days) || 90;
+        var fnList = ea.type === "executive_appointment" && ea.filter ? ea.filter.split("+").map(function (x) { return x.trim(); }) : null;
+        var textMatch = !fnList && ea.filter ? deps().Classify.compilePattern(ea.filter) : null;
+        var hits = (inp.events || []).filter(function (e) {
+          if (e.type !== ea.type) return false;
+          if (fnList) return fnList.indexOf(e.function) !== -1;
+          if (textMatch) return textMatch(e.partner || "") || textMatch(e.text || "");
+          return true;
+        });
+        if (!hits.length) return { value: 0, evidence: [{ type: "event", text: "No recent " + ea.type.replace(/_/g, " ") + (ea.filter ? " (" + ea.filter + ")" : "") }], dated: null };
+        var best = hits.reduce(function (b, e) { return e.age_days < b.age_days ? e : b; }, hits[0]);
+        return {
+          value: Math.max(0, 1 - best.age_days / windowDays),
+          evidence: hits.slice(0, 3).map(function (e) {
+            return { type: "event", text: e.text + ", " + e.date + (e.verified_by === "review" ? " (approved in review)" : ""), url: e.url, date: e.date };
+          }),
+          dated: parseDate(best.date),
+        };
+      }
       default:
         throw new Error("Unknown signal: " + s);
     }
@@ -240,6 +307,7 @@ var AtlasScoring = (function () {
 
   /** Which data a score rests on, for display: "Full data", "Funding data only", "Partial data (missing: …)", "No data". */
   function coverageLabel(contributions) {
+    contributions = contributions.filter(function (c) { return !c.adjustment; });
     var avail = contributions.filter(function (c) { return c.value !== null; });
     if (!avail.length) return "No data";
     if (avail.length === contributions.length) return "Full data";
@@ -249,19 +317,28 @@ var AtlasScoring = (function () {
 
   /** minCoverage: share of the weight that must have data for a score (default params.min_coverage_score). */
   function scoreGroups(groups, inp, rules, ctx, minCoverage) {
-    var totalW = 0, availW = 0, sum = 0;
+    var totalW = 0, availW = 0, sum = 0, adjust = 0;
     var contributions = groups.map(function (g) {
       var w = Number(g.weight);
-      totalW += w;
       var r = evalExpression(g.signal, inp, rules, ctx);
       var c = { group: g.id, label: g.label, signal: g.signal, weight: w, value: r.value === null ? null : round(r.value, 4), evidence: r.evidence, dated: r.dated, inferred: !!r.inferred };
+      if (isAdjustment(g.signal)) {
+        c.adjustment = String(g.signal).trim().indexOf("event_penalty:") === 0 ? "penalty" : "bonus";
+        if (r.value !== null) adjust += (c.adjustment === "penalty" ? -1 : 1) * w * r.value;
+        return c;
+      }
+      totalW += w;
       if (r.value !== null) { availW += w; sum += w * r.value; }
       return c;
     });
     var coverage = totalW ? availW / totalW : 0;
-    contributions.forEach(function (c) { c.points = c.value === null || !availW ? null : round((100 * c.weight * c.value) / availW, 2); });
+    contributions.forEach(function (c) {
+      if (c.adjustment) c.points = c.value === null ? null : round((c.adjustment === "penalty" ? -1 : 1) * c.weight * c.value, 2);
+      else c.points = c.value === null || !availW ? null : round((100 * c.weight * c.value) / availW, 2);
+    });
     var min = minCoverage === undefined ? Number(rules.params.min_coverage_score) : Number(minCoverage);
-    var score = coverage >= min && availW ? round((100 * sum) / availW, 1) : null;
+    var base = coverage >= min && availW ? (100 * sum) / availW : null;
+    var score = base === null ? null : round(Math.max(0, Math.min(100, base + adjust)), 1);
     return { score: score, coverage: round(coverage, 3), coverage_label: coverageLabel(contributions), contributions: contributions };
   }
 
@@ -273,7 +350,7 @@ var AtlasScoring = (function () {
     var s = result.score;
     var tier = s >= Number(P.tier1_min) ? 1 : s >= Number(P.tier2_min) ? 2 : s >= Number(P.tier3_min) ? 3 : null;
     if (tier === 1) {
-      var positive = result.contributions.filter(function (c) { return c.value !== null && c.value > 0; });
+      var positive = result.contributions.filter(function (c) { return c.value !== null && c.value > 0 && c.adjustment !== "penalty"; });
       var cutoff = ctx.asOfMs - Number(P.tier1_recent_days) * DAY;
       var recent = positive.some(function (c) { return c.dated !== null && c.dated >= cutoff; });
       if (positive.length < Number(P.tier1_min_groups) || !recent) return { tier: 2, reason: "tier 1 needs " + P.tier1_min_groups + " signal groups, one within " + P.tier1_recent_days + " days" };
@@ -322,7 +399,8 @@ var AtlasScoring = (function () {
   // Batch
 
   /**
-   * Scores every company in the source. opts: { asOf: ISO date (default source.generated_at) }.
+   * Scores every company in the source. opts: { asOf: ISO date (default source.generated_at),
+   * approvedEvents: { event_id: true } for needs_review events approved in the Review Queue }.
    * Returns { rules_version, batch_date, population_size, source_hash, classification, companies: [...] }.
    */
   function scoreBatch(source, rules, opts) {
@@ -337,6 +415,8 @@ var AtlasScoring = (function () {
     var roundsBy = {}, jobsBy = {};
     source.rounds.forEach(function (r) { (roundsBy[r.company_id] = roundsBy[r.company_id] || []).push(r); });
     source.jobs.forEach(function (j) { (jobsBy[j.company_id] = jobsBy[j.company_id] || []).push(j); });
+    var eventsBy = {};
+    (source.company_events || []).forEach(function (e) { (eventsBy[e.company_id] = eventsBy[e.company_id] || []).push(e); });
 
     var allClassified = [];
     var companies = source.companies
@@ -347,7 +427,7 @@ var AtlasScoring = (function () {
         var jobs = (jobsBy[c.id] || []).slice().sort(function (a, b) { return a.id - b.id; });
         var classified = jobs.map(function (j) { return C.classifyJob(j, prepared); });
         allClassified = allClassified.concat(classified);
-        var inp = buildCompanyInputs(c, roundsBy[c.id] || [], jobs, classified, rules, asOfMs);
+        var inp = buildCompanyInputs(c, roundsBy[c.id] || [], jobs, classified, rules, asOfMs, eventInputs(eventsBy[c.id], rules, asOfMs, opts.approvedEvents));
         return { company_id: c.id, slug: c.slug, name: c.name, inputs: inp, scores: scoreCompany(inp, rules, ctx) };
       });
 
@@ -410,7 +490,8 @@ var AtlasScoring = (function () {
   // ---------------------------------------------------------------------------------------------------------
   // Rule validation (before publishing a draft)
 
-  var KNOWN_SIGNALS = ["funding_strength", "recent_funding", "hiring_activity", "open_jobs", "hiring", "function_breadth", "countries_abroad", "exec_role", "sector", "tagline"];
+  var KNOWN_SIGNALS = ["funding_strength", "recent_funding", "hiring_activity", "open_jobs", "hiring", "function_breadth", "countries_abroad", "exec_role", "sector", "tagline", "event", "event_penalty"];
+  var EVENT_TYPES = ["executive_appointment", "office_opening", "hiring_plan", "product_launch", "partnership", "company_acquisition", "layoff"];
 
   function validateRules(rules) {
     var errors = [];
@@ -421,6 +502,7 @@ var AtlasScoring = (function () {
       if (!num(b + "_lo") || !num(b + "_hi") || !(P[b + "_hi"] > P[b + "_lo"]) || P[b + "_lo"] < 0) errors.push("bounds " + b + "_lo / " + b + "_hi must be numbers with 0 ≤ lo < hi");
     });
     if (!num("half_life_months") || P.half_life_months <= 0) errors.push("half_life_months must be > 0");
+    if (P.event_window_days !== undefined && (!num("event_window_days") || P.event_window_days <= 0)) errors.push("event_window_days must be > 0");
     if (!num("web_job_weight") || P.web_job_weight < 0 || P.web_job_weight > 1) errors.push("web_job_weight must be between 0 and 1");
     if (!num("recent_posting_share") || P.recent_posting_share < 0 || P.recent_posting_share > 1) errors.push("recent_posting_share must be between 0 and 1");
     ["min_coverage_score", "min_coverage_growth", "min_coverage_tier"].forEach(function (k) { if (!num(k) || P[k] < 0 || P[k] > 1) errors.push(k + " must be between 0 and 1"); });
@@ -433,8 +515,11 @@ var AtlasScoring = (function () {
       var sum = 0;
       var ids = {};
       groups.forEach(function (g) {
+        var adj = isAdjustment(g.signal);
         if (typeof g.weight !== "number" || isNaN(g.weight) || g.weight < 0) errors.push(key + "/" + g.id + ": weight must be a number ≥ 0");
-        else sum += g.weight;
+        else if (adj && g.weight > 30) errors.push(key + "/" + g.id + ": an event adjustment can move a score by at most 30 points");
+        else if (!adj) sum += g.weight;
+        if (adj && /\s+OR\s+/.test(String(g.signal))) errors.push(key + "/" + g.id + ": an event signal cannot be combined with OR");
         if (ids[g.id]) errors.push(key + ": duplicate group id " + g.id);
         ids[g.id] = true;
         String(g.signal || "").split(/\s+OR\s+/).forEach(function (part) {
@@ -445,9 +530,16 @@ var AtlasScoring = (function () {
             arg.split("+").forEach(function (f) { if (functions.indexOf(f.trim()) === -1) errors.push(key + "/" + g.id + ": unknown function '" + f.trim() + "'"); });
           }
           if ((name === "sector" || name === "tagline" || name === "hiring" || name === "exec_role") && !arg) errors.push(key + "/" + g.id + ": '" + name + "' needs an argument");
+          if (name === "event" || name === "event_penalty") {
+            var ea = eventArg(arg);
+            if (EVENT_TYPES.indexOf(ea.type) === -1) errors.push(key + "/" + g.id + ": unknown event type '" + ea.type + "'");
+            else if (ea.type === "executive_appointment" && ea.filter) {
+              ea.filter.split("+").forEach(function (f) { if (functions.indexOf(f.trim()) === -1) errors.push(key + "/" + g.id + ": unknown function '" + f.trim() + "'"); });
+            }
+          }
         });
       });
-      if (Math.abs(sum - 100) > 1e-9) errors.push(key + ": weights add up to " + sum + ", not 100");
+      if (Math.abs(sum - 100) > 1e-9) errors.push(key + ": weights add up to " + sum + ", not 100 (event adjustments are not counted)");
     });
 
     // A spreadsheet error value or a formula in a rule cell means the rule was not stored as text.
@@ -499,6 +591,7 @@ var AtlasScoring = (function () {
     logNorm: logNorm, recency: recency, monthsBetween: monthsBetween, parseDate: parseDate,
     buildCompanyInputs: buildCompanyInputs, evalExpression: evalExpression, scoreGroups: scoreGroups, scoreCompany: scoreCompany, batchContext: batchContext, coverageLabel: coverageLabel,
     scoreBatch: scoreBatch, compareBatches: compareBatches, validateRules: validateRules, KNOWN_SIGNALS: KNOWN_SIGNALS,
+    eventInputs: eventInputs, isAdjustment: isAdjustment, EVENT_TYPES: EVENT_TYPES,
   };
 })();
 

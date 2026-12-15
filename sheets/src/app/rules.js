@@ -9,12 +9,16 @@ function readRules_(which) {
 
   var params = {};
   var pRows = sc.getRange(start, 1, paramRowCount_(sc), 3).getValues();
-  pRows.forEach(function (r) { if (r[0] !== "") params[String(r[0])] = Number(draft ? r[1] : r[2]); });
+  pRows.forEach(function (r) {
+    var v = draft ? r[1] : r[2];
+    if (r[0] !== "" && v !== "") params[String(r[0])] = Number(v); // a new Draft-only parameter has no Active value
+  });
 
   var groups = { growth: [] };
   var gRows = sc.getRange(start, 8, growthRowCount_(sc), 6).getValues();
   gRows.forEach(function (r) {
     if (r[0] === "") return;
+    if ((draft ? r[2] : r[4]) === "" && (draft ? r[3] : r[5]) === "") return; // a new Draft-only row
     groups.growth.push({ id: String(r[0]), label: String(r[1]), signal: String(draft ? r[2] : r[4]), weight: Number(draft ? r[3] : r[5]) });
   });
 

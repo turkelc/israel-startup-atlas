@@ -12,6 +12,8 @@
  *   hiring         largest growth in open jobs over the week, only where job data is reliable
  *   new_jobs       postings first seen in the week and still open, only where job data is reliable (the operations
  *                  sheet classifies them with its published rules to find the week's new executive roles)
+ *   company_events company events (Part C) verified in the week (verified_at) and dated within 30 days of its end,
+ *                  each with its source; grouped by type in the digest and the Slides ("This week's company events")
  *   send           true when the week has at least one round or exit; otherwise no digest goes out
  * A record without an http(s) source link is left out. Each company carries a one-sentence summary from its own Atlas
  * text (empty when there is none: never written here) and a logo link only when it is a PNG, JPEG or GIF file.
@@ -21,6 +23,7 @@ import { db } from "@/db";
 import { acquisitions, companies, fundingRounds, investorPortfolio, investors, jobHistory, jobSyncRuns, jobSyncStatus, roundInvestors } from "@/db/schema";
 import { isPlaceholderCompanyName } from "./company-guards";
 import { isFallbackLogo } from "./logo";
+import { weeklyCompanyEvents } from "./company-events";
 
 export const DIGEST_SCHEMA_VERSION = 1;
 export const DIGEST_RULES = {
@@ -54,6 +57,7 @@ export interface WeeklyDigest {
   new_jobs: { company: DigestCompanyRef; title: string; department: string; location: string; url: string; first_seen_at: string }[];
   /** False when no company's job archive is at least 8 days old (every job would look new): no "new roles" section. */
   new_jobs_available: boolean;
+  company_events: { company: DigestCompanyRef; event_type: string; event_date: string; text: string; verified_by: string | null; source_url: string }[];
   send: boolean;
 }
 
@@ -245,6 +249,19 @@ export async function buildWeeklyDigest(now = new Date()): Promise<WeeklyDigest>
     newJobs = [];
   }
 
+  // Company events (none before the company-events migration).
+  let companyEvents: WeeklyDigest["company_events"] = [];
+  try {
+    companyEvents = (await weeklyCompanyEvents(w))
+      .filter((e) => byId.has(e.company_id) && e.sources.some((x) => isHttpUrl(x.url)))
+      .map((e) => ({
+        company: ref(byId.get(e.company_id)!), event_type: e.event_type, event_date: e.event_date, text: e.text,
+        verified_by: e.verified_by, source_url: e.sources.find((x) => isHttpUrl(x.url))!.url,
+      }));
+  } catch {
+    companyEvents = [];
+  }
+
   return {
     schema_version: DIGEST_SCHEMA_VERSION,
     generated_at: now.toISOString(),
@@ -257,6 +274,7 @@ export async function buildWeeklyDigest(now = new Date()): Promise<WeeklyDigest>
     hiring_available: hiringAvailable,
     new_jobs: newJobs,
     new_jobs_available: newJobsAvailable,
+    company_events: companyEvents,
     send: rounds.length > 0 || exits.length > 0,
   };
 }

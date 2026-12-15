@@ -87,7 +87,7 @@
     function updateTotal() {
       var w = state.weights[state.type];
       var t = Object.keys(w).reduce(function (s, k) { return s + Number(w[k]); }, 0);
-      var shares = X.effectiveShares(w);
+      var shares = X.effectiveShares(w, X.adjustmentsOf(DATA.rules, state.type));
       Object.keys(w).forEach(function (id) { var v = $("v-" + id); if (v) v.textContent = X.weightText(w[id], shares[id]); });
       $("total").textContent = t;
       $("total-note").textContent = t === 0 ? "(no weight: nothing can be scored)" : "";

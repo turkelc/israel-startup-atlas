@@ -39,12 +39,17 @@ var AtlasDefaults = (function () {
     { id: "F80", priority: 80, type: "function", target: "Operations", pattern: "operations|ops|office manager|it manager|it support|supply chain|logistics|procurement|facilities|legal|counsel|paralegal|compliance|administrat*|dispatcher|project manager|program manager|chief of staff" },
   ];
 
+  // Company events (Part C) are adjustments outside the 100-weight sum: "event:" adds weight × value, "event_penalty:" subtracts.
+  var ADS_PARTNERS = "google ads|google marketing platform|youtube|meta|facebook|instagram|tiktok|amazon ads|shopify|walmart|the trade desk|criteo|taboola|outbrain|snap|pinterest|microsoft advertising";
+  var CLOUD_PARTNERS = "aws|amazon web services|google cloud|microsoft|azure|oracle|nvidia|snowflake|databricks";
+
   var GROUPS = {
     growth: [
       { id: "funding", label: "Funding (stage, amount, recency)", signal: "funding_strength", weight: 40 },
       { id: "hiring", label: "Hiring activity", signal: "hiring_activity", weight: 35 },
       { id: "international", label: "International hiring", signal: "countries_abroad", weight: 15 },
       { id: "executive", label: "Open executive roles", signal: "exec_role:any", weight: 10 },
+      { id: "ev_layoff", label: "Layoffs (penalty)", signal: "event_penalty:layoff", weight: 10 },
     ],
     gtm_digital_advertising: [
       { id: "marketing_hiring", label: "Marketing & growth hiring", signal: "hiring:Marketing & Growth", weight: 35 },
@@ -52,12 +57,22 @@ var AtlasDefaults = (function () {
       { id: "marketing_exec", label: "CMO / VP Marketing role open", signal: "exec_role:Marketing & Growth", weight: 15 },
       { id: "international", label: "International hiring", signal: "countries_abroad", weight: 15 },
       { id: "funding", label: "Recent funding", signal: "recent_funding", weight: 25 },
+      { id: "ev_marketing_exec", label: "New CMO / VP Marketing (event)", signal: "event:executive_appointment:Marketing & Growth", weight: 8 },
+      { id: "ev_launch", label: "Product launch (event)", signal: "event:product_launch", weight: 5 },
+      { id: "ev_ads_partner", label: "Advertising / commerce partnership (event)", signal: "event:partnership:" + ADS_PARTNERS, weight: 5 },
+      { id: "ev_office", label: "New office or country (event)", signal: "event:office_opening", weight: 5 },
+      { id: "ev_layoff", label: "Layoffs (penalty)", signal: "event_penalty:layoff", weight: 10 },
     ],
     gtm_cloud_infrastructure: [
       { id: "eng_hiring", label: "Engineering, data & AI hiring", signal: "hiring:Engineering+Data & AI", weight: 35 },
       { id: "infra_model", label: "Infrastructure / AI business", signal: "sector:Cloud & Infra|AI & ML|Cybersecurity OR tagline:cloud|infrastructure|devops|data platform|kubernetes|ai platform|llm|gpu|observability", weight: 20 },
       { id: "eng_exec", label: "CTO / VP Engineering role open", signal: "exec_role:Engineering+Data & AI", weight: 15 },
       { id: "funding", label: "Recent funding", signal: "recent_funding", weight: 30 },
+      { id: "ev_eng_exec", label: "New CTO / VP Engineering (event)", signal: "event:executive_appointment:Engineering+Data & AI", weight: 8 },
+      { id: "ev_cloud_partner", label: "Cloud partnership (event)", signal: "event:partnership:" + CLOUD_PARTNERS, weight: 6 },
+      { id: "ev_acquisition", label: "Acquired a company (event)", signal: "event:company_acquisition", weight: 6 },
+      { id: "ev_office", label: "New office or country (event)", signal: "event:office_opening", weight: 5 },
+      { id: "ev_layoff", label: "Layoffs (penalty)", signal: "event_penalty:layoff", weight: 10 },
     ],
     gtm_recruitment: [
       { id: "volume", label: "Open job count", signal: "open_jobs", weight: 30 },
@@ -65,6 +80,10 @@ var AtlasDefaults = (function () {
       { id: "countries", label: "Hiring in several countries", signal: "countries_abroad", weight: 15 },
       { id: "hr_exec", label: "CHRO / VP People role open", signal: "exec_role:HR & Recruitment", weight: 10 },
       { id: "funding", label: "Recent funding", signal: "recent_funding", weight: 25 },
+      { id: "ev_hr_exec", label: "New CHRO / VP People (event)", signal: "event:executive_appointment:HR & Recruitment", weight: 8 },
+      { id: "ev_hiring_plan", label: "Announced hiring plan (event)", signal: "event:hiring_plan", weight: 10 },
+      { id: "ev_office", label: "New office or country (event)", signal: "event:office_opening", weight: 5 },
+      { id: "ev_layoff", label: "Layoffs (penalty)", signal: "event_penalty:layoff", weight: 10 },
     ],
   };
 
@@ -92,6 +111,7 @@ var AtlasDefaults = (function () {
     tier1_min: 70, tier2_min: 50, tier3_min: 30,
     tier1_min_groups: 2,
     tier1_recent_days: 180,
+    event_window_days: 90, // a company event's weight fades to 0 over this many days
     "stage:Pre-Seed": 0.2, "stage:Seed": 0.35, "stage:Series A": 0.55, "stage:Series B": 0.7,
     "stage:Series C": 0.85, "stage:Series D+": 1, "stage:Growth & Other": 0.6, "stage:Undisclosed": 0.3,
   };

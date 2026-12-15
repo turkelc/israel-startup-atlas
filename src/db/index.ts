@@ -5,6 +5,7 @@ import { createClient } from "@libsql/client";
 import * as schema from "./schema";
 import { JOB_ARCHIVE_DDL } from "./job-archive-ddl";
 import { SIGNAL_INPUTS_DDL, SIGNALS_DDL } from "./signals-ddl";
+import { COMPANY_EVENTS_DDL } from "./events-ddl";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -213,6 +214,7 @@ function initializeTables(sqlite: Database.Database) {
   sqlite.exec(JOB_ARCHIVE_DDL); // hiring history (job_history, job_events, job_sync_runs, job_sync_status)
   sqlite.exec(SIGNALS_DDL); // Growth Signals (signal_batches, company_scores, signal_events, account_briefs)
   sqlite.exec(SIGNAL_INPUTS_DDL); // Growth Signals: per-company scoring inputs, for custom weights on /signals
+  sqlite.exec(COMPANY_EVENTS_DDL); // company events from the news (company_events, company_event_sources)
   // Job "titles" that were button texts (View position, More info, Details →, 0 Positions, ...)
   sqlite.exec(`DELETE FROM job_postings WHERE ats_provider = 'web' AND (
     lower(title) GLOB 'view*' OR lower(title) GLOB 'see *' OR lower(title) GLOB 'read*' OR lower(title) GLOB 'more*'

@@ -1,4 +1,5 @@
 import { ofVisibleCompanies, visibleCompanyIds } from "./visibility";
+import { recentCompanyEvents, type EventView } from "./company-events";
 import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -422,11 +423,20 @@ export async function getCompanyProfile(slug: string) {
     .orderBy(desc(newsSignals.publishedAt))
     .limit(15);
 
+  // Verified company events of the last 12 months (none before the company-events migration).
+  let events: EventView[] = [];
+  try {
+    events = await recentCompanyEvents(company.id);
+  } catch {
+    events = [];
+  }
+
   return {
     company: {
       ...company,
       foundersList: safeJsonParseArray(company.founders),
     },
+    events,
     rounds: enrichedRounds,
     investors: Array.from(uniqueInvestorsMap.values()).sort(
       (a, b) => b.leadRounds - a.leadRounds || b.totalRounds - a.totalRounds

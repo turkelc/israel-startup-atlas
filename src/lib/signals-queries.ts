@@ -14,7 +14,7 @@ export type ScoreView = {
   score: number | null; tier: number | null; tierReason: string | null; coverage: number; coverageLabel: string; confidence: string;
   percentile: number | null; contributions: Contribution[];
 };
-export type ObservedFact = { kind: "funding" | "hiring" | "exec_role"; date: string | null; text: string; detail: string | null; urls: string[]; partial?: boolean };
+export type ObservedFact = { kind: "funding" | "hiring" | "exec_role" | "company_event"; date: string | null; text: string; detail: string | null; urls: string[]; partial?: boolean };
 export type BriefView = {
   whatItDoes: string; observed: string[]; inferred: { category: string; text: string }[]; limitations: string[]; model: string; generatedAt: string;
 };
@@ -79,6 +79,10 @@ function observedFact(e: typeof signalEvents.$inferSelect): ObservedFact | null 
   if (e.eventType === "executive_role_open") {
     return { kind: "exec_role", date: e.eventDate, text: `Hiring for: ${f.title}`, detail: null, urls };
   }
+  // A company event from the news (Part C): verified word for word in a source, or approved in review.
+  if (f.atlas_event_id && typeof f.text === "string") {
+    return { kind: "company_event", date: e.eventDate, text: f.text, detail: f.verified_by === "review" ? "Approved in review" : "Verified in source", urls };
+  }
   return null;
 }
 
@@ -123,7 +127,7 @@ export async function getSignalsPage(): Promise<SignalsPage> {
       });
     }
 
-    const kindOrder = { funding: 0, hiring: 1, exec_role: 2 };
+    const kindOrder = { funding: 0, company_event: 1, hiring: 2, exec_role: 3 };
     const shown: SignalCompany[] = [];
     let hiddenCount = 0;
     for (const { c, scores } of byCompany.values()) {

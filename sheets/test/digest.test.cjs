@@ -181,3 +181,18 @@ test("tokens: formatted from a hex HMAC", () => {
   assert.ok(G.isToken(G.formatToken(hex)));
   assert.equal(G.formatToken("abc"), null);
 });
+
+test("digest: this week's company events, grouped by type, each with its source; none from an older Atlas", () => {
+  const co = (n) => ({ name: "Co " + n, slug: "c" + n, path: "/companies/c" + n, tagline: "", logo_url: null });
+  const w = G.parseWeekly({ ...WEEKLY, company_events: [
+    { company: co(1), event_type: "hiring_plan", event_date: "2026-12-15", text: "Plans to hire 200 employees", verified_by: "source", source_url: "https://news.example/h" },
+    { company: co(2), event_type: "executive_appointment", event_date: "2026-12-16", text: "Appointed Dana Levi as CTO", verified_by: "review", source_url: "https://news.example/a" },
+  ] });
+  const c = G.digestContent(w, null, OPTS);
+  assert.ok(c.html.indexOf(G.esc("This week's company events")) > c.html.indexOf("Exits"));
+  assert.ok(c.html.indexOf("Co 2: Appointed Dana Levi as CTO") < c.html.indexOf("Co 1: Plans to hire 200 employees"), "type order");
+  assert.match(c.html, /Executive appointments · approved in review/);
+  assert.match(c.html, /href="https:\/\/news\.example\/h"/);
+  assert.deepEqual(G.parseWeekly(WEEKLY).company_events, [], "field absent: no events");
+  assert.ok(!/company events/.test(G.digestContent(G.parseWeekly(WEEKLY), null, OPTS).html), "no events: no section");
+});

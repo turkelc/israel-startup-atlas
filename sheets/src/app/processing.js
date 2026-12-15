@@ -43,19 +43,23 @@ function recalculateScores() {
     var check = AtlasScoring.validateRules(rules);
     if (!check.ok) throw new Error("Active rules are invalid:\n- " + check.errors.join("\n- "));
 
-    var batch = AtlasScoring.scoreBatch(src, rules, { asOf: src.generated_at });
+    // Company events approved in the Review Queue are fixed for this batch (currentBatch_ and the release use the same set).
+    var approved = approvedEvents_();
+    var batch = AtlasScoring.scoreBatch(src, rules, { asOf: src.generated_at, approvedEvents: approved });
     var batchId = "B-" + Utilities.formatDate(new Date(), "UTC", "yyyyMMdd-HHmmss") + "-" + rules.version;
     writeProcessed_(batchId, batch);
     setState_("BATCH_ID", batchId);
     setState_("BATCH_SOURCE_HASH", src.hash);
     setState_("BATCH_AS_OF", src.generated_at);
     setState_("BATCH_JOBS_AS_OF", src.data_as_of.jobs_synced_at || src.generated_at);
+    setState_("BATCH_APPROVED_EVENTS", JSON.stringify(Object.keys(approved).map(Number).sort(function (a, b) { return a - b; })));
     setState_("BATCH_STATUS", "processing");
     setOverview_("Current batch", batchId);
     setOverview_("Batch rules version", rules.version);
     setOverview_("Classification coverage", batch.classification.coverage === null ? "n/a" :
       Math.round(batch.classification.coverage * 1000) / 10 + "% of " + batch.classification.jobs + " jobs (" + batch.classification.excluded + " non-job titles excluded)");
     queueUnclassified_(src, rules, batchId);
+    queueCompanyEvents_(src);
 
     var qa = runQaChecks_(src, rules, batchId);
     setBatchStatus_(qa.ok ? "qa_passed" : "qa_failed");
@@ -125,7 +129,8 @@ function runSimulation() {
       sim.getRange("A1").setValue("Draft has errors; nothing simulated. " + check.errors.join("; "));
       return { details: "draft invalid" };
     }
-    var cmp = AtlasScoring.compareBatches(AtlasScoring.scoreBatch(src, active), AtlasScoring.scoreBatch(src, draft));
+    var opts = { approvedEvents: approvedEvents_() };
+    var cmp = AtlasScoring.compareBatches(AtlasScoring.scoreBatch(src, active, opts), AtlasScoring.scoreBatch(src, draft, opts));
     var rows = cmp.tier_changes.concat(cmp.rows.filter(function (r) { return !r.tier_changed && r.delta; }))
       .map(function (r) {
         return [r.score_type, r.name, fmtScore_(r.active_score), fmtScore_(r.draft_score), r.delta === null ? "" : r.delta,
@@ -244,6 +249,63 @@ function queueDuplicateSuspects_(suspects, src) {
   });
   if (rows.length) rq.getRange(rq.getLastRow() + 1, 1, rows.length, H.length).setValues(rows);
   return suspects.filter(function (x) { return status[x.item_id] !== "Approved"; });
+}
+
+/**
+ * Company events the Atlas could not verify word for word (needs_review) go to the Review Queue as Pending, once.
+ * The queue is optional: nothing waits for it and QA never checks it. Approve one only when its source states it;
+ * it then counts in the next batch and reaches the Atlas with the next release, marked "approved in review".
+ * Unreviewed ones expire in the Atlas after 14 days.
+ */
+function queueCompanyEvents_(src) {
+  var pending = (src.company_events || []).filter(function (e) { return e.status === "needs_review"; });
+  if (!pending.length) return 0;
+  var rq = sheet_(TABS.review);
+  var H = LAYOUT.reviewHeader;
+  var n = Math.max(0, rq.getLastRow() - 1);
+  var known = {};
+  (n ? rq.getRange(2, 1, n, 1).getValues() : []).forEach(function (r) { known[String(r[0])] = true; });
+  var names = {};
+  src.companies.forEach(function (c) { names[c.id] = c.name; });
+  var now = nowIso_();
+  var rows = pending.filter(function (e) { return !known["company_event:" + e.id]; }).map(function (e) {
+    var row = H.map(function () { return ""; });
+    row[H.indexOf("item_id")] = "company_event:" + e.id;
+    row[H.indexOf("created_at")] = now;
+    row[H.indexOf("type")] = "company_event";
+    row[H.indexOf("subject")] = (names[e.company_id] || "company " + e.company_id) + ": " + e.text + " (" + e.event_date + ")";
+    row[H.indexOf("reason")] = "Not found word for word in a source yet. Approve only if the article states it: " +
+      (e.sources || []).map(function (x) { return x.url; }).slice(0, 3).join(" | ");
+    row[H.indexOf("status")] = "Pending";
+    row[H.indexOf("ref")] = String(e.id);
+    return row.map(asText_);
+  });
+  if (rows.length) rq.getRange(rq.getLastRow() + 1, 1, rows.length, H.length).setValues(rows);
+  return rows.length;
+}
+
+/** { atlas event id: true } for company events marked Approved in the Review Queue. */
+function approvedEvents_() {
+  var rq = SpreadsheetApp.getActive().getSheetByName(TABS.review);
+  var out = {};
+  if (!rq || rq.getLastRow() < 2) return out;
+  var H = LAYOUT.reviewHeader;
+  rq.getRange(2, 1, rq.getLastRow() - 1, H.length).getValues().forEach(function (r) {
+    if (String(r[H.indexOf("type")]) === "company_event" && String(r[H.indexOf("status")]) === "Approved") {
+      var id = Number(r[H.indexOf("ref")]);
+      if (id > 0) out[id] = true;
+    }
+  });
+  return out;
+}
+
+/** The approvals the current batch was scored with (stored by Recalculate scores). */
+function batchApprovedEvents_() {
+  var out = {};
+  try {
+    JSON.parse(getState_("BATCH_APPROVED_EVENTS") || "[]").forEach(function (id) { out[id] = true; });
+  } catch (e) { /* no approvals stored */ }
+  return out;
 }
 
 function openReviewQueue() {

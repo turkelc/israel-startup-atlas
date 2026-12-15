@@ -177,8 +177,15 @@ var AtlasDigest = (function () {
       var c = companyRef(j.company);
       return c && isHttp(j.url) && str(j.title) ? { company: c, title: str(j.title), department: str(j.department), location: str(j.location), url: j.url } : null;
     }).filter(Boolean);
+    // Company events verified in the week (Part C); absent from an older Atlas: none.
+    var known = deps().Report.EVENT_ORDER;
+    var events = (Array.isArray(d.company_events) ? d.company_events : []).map(function (e) {
+      var c = companyRef(e.company);
+      return c && isHttp(e.source_url) && isDay(e.event_date) && known.indexOf(e.event_type) !== -1 && str(e.text)
+        ? { company: c, event_type: e.event_type, event_date: str(e.event_date), text: str(e.text).slice(0, 200), verified_by: str(e.verified_by), source_url: e.source_url } : null;
+    }).filter(Boolean);
     return { window: { from: str(d.window.from), to: str(d.window.to) }, rounds: rounds, new_companies: news, exits: exits, hiring: hiring,
-      new_jobs: jobs, new_jobs_available: d.new_jobs_available === true };
+      new_jobs: jobs, new_jobs_available: d.new_jobs_available === true, company_events: events };
   }
 
   /** How many to send now, keeping a reserve of the daily quota for alerts to the owner. */
@@ -272,6 +279,13 @@ var AtlasDigest = (function () {
       items: weekly.new_companies.slice(0, M).map(function (n) { return item(n.company, n.company.name, n.sector, n.source_url); }) });
     if (weekly.exits.length) sections.push({ title: "Exits", more: more(weekly.exits, M),
       items: weekly.exits.slice(0, M).map(function (e) { var t = exitText(R, e); return item(e.company, t.head, t.detail, e.source_url); }) });
+    var events = (weekly.company_events || []).slice().sort(function (a, b) {
+      return R.EVENT_ORDER.indexOf(a.event_type) - R.EVENT_ORDER.indexOf(b.event_type) || (a.company.name < b.company.name ? -1 : a.company.name > b.company.name ? 1 : 0);
+    });
+    if (events.length) sections.push({ title: "This week's company events", more: more(events, M),
+      items: events.slice(0, M).map(function (e) {
+        return item(e.company, e.company.name + ": " + e.text, R.EVENT_LABELS[e.event_type] + (e.verified_by === "review" ? " · approved in review" : ""), e.source_url);
+      }) });
     if (weekly.hiring.length) sections.push({ title: "Biggest growth in open jobs", more: 0,
       items: weekly.hiring.slice(0, M).map(function (h) { return item(h.company, h.company.name + ": " + h.open_before + " → " + h.open_now + " open jobs (+" + h.growth + ")", "", null); }) });
 

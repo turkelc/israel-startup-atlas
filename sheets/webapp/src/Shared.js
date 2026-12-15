@@ -248,8 +248,10 @@ var AtlasExplorer = (function () {
    * { id: whole-number percent } that sum to exactly 100 (largest remainder), or all 0 when the total is 0.
    * The score itself uses the exact proportions; the rounding is only for display.
    */
-  function effectiveShares(weights) {
-    var ids = Object.keys(weights || {});
+  function effectiveShares(weights, adjust) {
+    adjust = adjust || {};
+    var all = Object.keys(weights || {});
+    var ids = all.filter(function (id) { return !adjust[id]; });
     var total = ids.reduce(function (s, id) { return s + Math.max(0, Number(weights[id]) || 0); }, 0);
     var out = {};
     if (!total) { ids.forEach(function (id) { out[id] = 0; }); return out; }
@@ -261,12 +263,29 @@ var AtlasExplorer = (function () {
     var left = 100 - ids.reduce(function (s, id) { return s + out[id]; }, 0);
     parts.sort(function (a, b) { return b.rest - a.rest || a.i - b.i; });
     for (var k = 0; k < left; k++) out[parts[k].id]++;
+    all.forEach(function (id) { if (adjust[id]) out[id] = adjust[id]; });
     return out;
   }
 
-  /** "88 → 32%": the slider value and its effective share. */
+  /**
+   * "88 → 32%": the slider value and its effective share. A company-event group adds or subtracts points instead
+   * of taking a share: "8 → +8 pts" / "10 → −10 pts" (at most, for an event today).
+   */
   function weightText(raw, share) {
+    if (share === "bonus") return String(raw) + " \u2192 +" + raw + " pts";
+    if (share === "penalty") return String(raw) + " \u2192 \u2212" + raw + " pts";
     return String(raw) + " \u2192 " + share + "%";
+  }
+
+  /** { group id: "bonus" | "penalty" } for the company-event groups of one score type (outside the shares). */
+  function adjustmentsOf(rules, key) {
+    var out = {};
+    ((rules && rules.groups && rules.groups[key]) || []).forEach(function (g) {
+      var sig = String(g.signal || "").trim();
+      if (sig.indexOf("event_penalty:") === 0) out[g.id] = "penalty";
+      else if (sig.indexOf("event:") === 0) out[g.id] = "bonus";
+    });
+    return out;
   }
 
   // ---------------------------------------------------------------------------------------------------------
@@ -326,7 +345,7 @@ var AtlasExplorer = (function () {
 
   return {
     FORMAT_VERSION: FORMAT_VERSION, NO_FUNDING: NO_FUNDING, originOf: originOf, panelInit: panelInit, latestReport: latestReport,
-    effectiveShares: effectiveShares, weightText: weightText,
+    effectiveShares: effectiveShares, weightText: weightText, adjustmentsOf: adjustmentsOf,
     parseRelease: parseRelease, buildPayload: buildPayload, jsonForHtml: jsonForHtml, chunk: chunk,
     publishedWeights: publishedWeights, rulesWithWeights: rulesWithWeights, facets: facets, rank: rank, explain: explain,
     stageOf: stageOf, sectorOf: sectorOf,

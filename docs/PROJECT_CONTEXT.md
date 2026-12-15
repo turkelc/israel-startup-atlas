@@ -53,13 +53,19 @@ companies (incl. origin, website_status, israel_evidence, logo_url, enriched_at,
 hidden_reason), funding_rounds (verify_status, verify_sources, verified_at, reported_total_usd),
 round_investors (is_lead, source_count, source_urls), investors (portfolio_url, israel_only, crawl_status),
 investor_portfolio, acquisitions (exit_type), job_postings (first_seen_at), news_signals, sync_logs, meta,
-portfolio_skips.
+portfolio_skips, company_events + company_event_sources (news events of Atlas companies; DDL in
+`src/db/events-ddl.ts`, Turso migration `data/migrations/2026-12-16-company-events/`).
 `hidden_reason` hides a company everywhere (never deleted): menu text, people, funds, non-Israeli, duplicates.
 
 ### Pipeline modules (`src/lib/`)
 - `news-sync.ts` + `news-extract.ts`: RSS (CTech, Globes, Google News) → Gemini extraction → events.
   Kinds: funding, acquisition, ipo (completed listings only, not filings or plans; exchange + ticker in
   `acquirer`, `valuation_musd` = value at the IPO price). The keyword pre-filter includes IPO words.
+- `company-events.ts`: company events (appointments, offices, hiring plans, launches, partnerships, acquisitions
+  by the company, layoffs) from the same extraction call, only for visible Atlas companies; verified when the key
+  facts are in a source word for word, else `needs_review` (full run: publisher pages only, no grounding;
+  14-day expiry). One event, many sources. Shown on the company page ("Recent events"),
+  in `/signals`, the digest and the Slides; scored as adjustments (`docs/growth-signals-discovery.md` Part C).
 - `enrich.ts`: website lookup (Gemini Search + domain guesses) and verification score ≥1.5
   (name in title + tagline/sector words + Israel evidence + Gemini-suggested); `retryWebsites` weekly for
   unverified; non-destructive (marks unverified, never deletes). `src/db/overrides.ts` = manual website fixes
@@ -110,8 +116,9 @@ tab has an "Exit" column with Acquisition / IPO badges, no Status column), Inves
   non-GET API request (prevents vandalism)
 - GitHub Actions `.github/workflows/nightly.yml`, started by the operations sheet (Apps Script, workflow_dispatch
   with the `GITHUB_DISPATCH_TOKEN` Script Property), Israel time: **quick** at 07:00, 13:00, 19:00 (news, newest
-  first, 100 per feed → deal extraction, newest first, ≤90 headlines → enrich 10 new companies → verify 10 rounds) and
-  **full** at 03:00 (origin checks of new companies, ≤3 grounded searches → website fixes → logos → unverified
+  first, 100 per feed → deal and company-event extraction, newest first, ≤90 headlines → enrich 10 new companies → verify 10 rounds) and
+  **full** at 03:00 (origin checks of new companies, ≤3 grounded searches → company events verification, ≤40
+  publisher pages, no Gemini, 14-day expiry → website fixes → logos → unverified
   websites → funding history (3 new companies) → board discovery → jobs → data quality). GitHub's own 01:17 UTC schedule (it
   started 13–19 hours late) is the fallback for full only. One concurrency group; a full run skips when today's
   full already succeeded. Each run writes one `nightly_quick` / `nightly_full` row in sync_logs, read by

@@ -227,3 +227,25 @@ test("email and formatting: deck link, inferred labeled, nothing estimated", () 
   assert.equal(P.initials("Acme Robotics"), "AR");
   assert.equal(P.initials("Wiz"), "WI");
 });
+
+test("company events: one slide grouped by type, sourced; left out when there are none", () => {
+  const co = (n) => ({ name: "Company " + n, slug: "c" + n, path: "/companies/c" + n, tagline: "", logo_url: null });
+  const weekly = atlasWeek({
+    company_events: [
+      { company: co(7), event_type: "layoff", event_date: "2026-12-18", text: "Layoffs reported", verified_by: "source", source_url: "https://news.example/l" },
+      { company: co(5), event_type: "executive_appointment", event_date: "2026-12-17", text: "Appointed Dana Levi as CMO", verified_by: "review", source_url: "https://news.example/a" },
+      { company: co(2), event_type: "partnership", event_date: "2026-12-16", text: "Partnership with AWS", verified_by: "search", source_url: "https://news.example/p" },
+      { company: co(3), event_type: "office_opening", event_date: "2026-12-16", text: "Opening an office", verified_by: "source", source_url: "javascript:alert(1)" },
+      { company: co(4), event_type: "rumour", event_date: "2026-12-16", text: "x", verified_by: "source", source_url: "https://news.example/r" },
+    ],
+  });
+  assert.equal(weekly.company_events.length, 3, "no source or an unknown type: dropped");
+  const d = P.weeklyReportData(release("B-2"), null, { reportDate: "2026-12-21", atlasBase: BASE, weekly });
+  assert.deepEqual(d.observed.company_events.map((e) => e.type), ["executive_appointment", "partnership", "layoff"], "grouped in type order");
+  const slide = P.slidePlan(d).find((s) => s.tokens && s.tokens.title === "This week's company events");
+  assert.ok(slide, "the events slide");
+  assert.deepEqual(slide.table.header, ["Type", "Company", "Event", "Link"]);
+  assert.match(JSON.stringify(slide.table.rows[0]), /Executive appointments.*Appointed Dana Levi as CMO \(approved in review\).*news\.example\/a/);
+  const none = P.slidePlan(P.weeklyReportData(release("B-2"), null, { reportDate: "2026-12-21", atlasBase: BASE, weekly: atlasWeek() }));
+  assert.ok(!none.some((s) => s.tokens && s.tokens.title === "This week's company events"), "no events: no slide");
+});
