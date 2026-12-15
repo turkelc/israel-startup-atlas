@@ -22,7 +22,7 @@ test("rounds: Apptor's Seed beside its Pre-Seed + Seed is a suspect; Sett's Seed
   assert.equal(D.daysApart("2026-12", "2026-12-31"), 0);
 });
 
-test("jobs: a career-page posting twice or one apply link twice is a suspect; ATS openings with one title are not", () => {
+test("jobs: the same posting twice is a suspect; one link for several places or titles, and ATS openings with one title, are not", () => {
   const job = (id, company_id, title, location, source, apply_url) => ({ id, company_id, title, location, source, apply_url });
   const s = D.jobSuspects([
     job(1, 10, "Optical Engineer", "Unspecified", "web", "https://co.example/jobs/1"),
@@ -32,9 +32,19 @@ test("jobs: a career-page posting twice or one apply link twice is a suspect; AT
     job(5, 12, "VP Marketing", "Tel Aviv, Israel", "comeet", "https://ex.example/03.472"),
     job(6, 12, "VP Marketing", "New York, US", "comeet", "https://ex.example/24.473"),
     job(7, 13, "Engineer", "Haifa", "greenhouse", "https://b.example/7?utm=x"),
-    job(8, 13, "Engineer II", "Haifa", "greenhouse", "https://b.example/7"),
+    job(8, 13, "engineer", "Haifa", "greenhouse", "https://b.example/7/"),
+    // Fullpath / Stampli: one Comeet position, one link, a posting per place: kept
+    job(9, 14, "Senior Backend Engineer", "Israel: Jerusalem", "comeet", "https://fullpath.example/97.069/senior-backend-engineer/all/"),
+    job(10, 14, "Senior Backend Engineer", "Israel: Tel Aviv", "comeet", "https://fullpath.example/97.069/senior-backend-engineer/all/"),
+    // Skapion: one shared careers link for different jobs: kept
+    job(11, 15, "Aerodynamics Engineer", "Ramat Gan", "comeet", "https://skapion.example/careers"),
+    job(12, 15, "Office Manager", "Ramat Gan", "comeet", "https://skapion.example/careers"),
+    // Corephotonics: the same page listed twice (case and a trailing slash differ)
+    job(13, 16, "Senior Algorithms Engineer", "Unspecified", "web", "https://corephotonics.example/careers/senior-algorithms-engineer"),
+    job(14, 16, "SENIOR ALGORITHMS ENGINEER", "Unspecified", "web", "https://corephotonics.example/careers/senior-algorithms-engineer/"),
   ]);
-  assert.deepEqual(s.map((x) => x.item_id), ["duplicate_job:10:optical-engineer:unspecified", "duplicate_job:13:engineer-ii:link"]);
+  assert.deepEqual(s.map((x) => x.item_id), ["duplicate_job:10:optical-engineer:unspecified", "duplicate_job:13:engineer:haifa",
+    "duplicate_job:16:senior-algorithms-engineer:unspecified"]);
 });
 
 test("roles: EX.CO and Fireblocks postings with one title are one role with their places", () => {

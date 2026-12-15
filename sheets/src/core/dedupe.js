@@ -8,9 +8,10 @@
  *   rounds: same company, at most 14 days apart (a month-only date covers its month), and compatible types:
  *           the same stage, an undisclosed or combined type, or a combined round that includes the other's stage.
  *           Different stages (a Seed and a Series A announced together) are two rounds, never suspects.
- *   jobs:   the same posting twice: the same apply link at one company, or a career-page posting with the same
- *           title and place at one company. Several ATS postings with one title are real openings (often one per
- *           place); the report shows them as one role.
+ *   jobs:   the same posting twice: the same title and place at one company, with the same apply link or read
+ *           from a career page. One link with several places (Comeet lists one position per place) or one shared
+ *           careers link for different titles is not a duplicate. Several ATS postings with one title are real
+ *           openings (often one per place); the report shows them as one role.
  */
 var AtlasDedupe = (function () {
   var DAYS = 14;
@@ -94,8 +95,8 @@ var AtlasDedupe = (function () {
     (jobs || []).forEach(function (j) {
       var link = str(j.apply_url).trim().toLowerCase().replace(/[?#].*$/, "").replace(/\/+$/, "");
       if (link) {
-        var k1 = j.company_id + "|" + link;
-        if (byLink[k1]) add("duplicate_job:" + j.company_id + ":" + key(j.title) + ":link", byLink[k1], j, "the same apply link twice");
+        var k1 = j.company_id + "|" + link + "|" + norm(j.title) + "|" + norm(j.location);
+        if (byLink[k1]) add("duplicate_job:" + j.company_id + ":" + key(j.title) + ":" + key(j.location), byLink[k1], j, "the same posting (title, place and apply link) twice");
         else byLink[k1] = j;
       }
       if (j.source === "web") {

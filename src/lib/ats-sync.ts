@@ -5,7 +5,7 @@ import { companies, jobPostings, syncLogs } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
 import { isIsraelLocation, israelPlaceIn } from "./format";
 import { stripTrackingParams } from "./url-clean";
-import { cleanJobTitle, parseJobCard, textPieces } from "./job-title";
+import { cleanJobTitle, parseJobCard, samePostingLink, textPieces } from "./job-title";
 import { newRunId, syncOutcome, type SyncOutcome } from "./job-history";
 import { recordJobSync } from "./job-history-db";
 
@@ -454,8 +454,11 @@ function extractJsonLdAndHtmlJobs(html: string, baseUrl: string): NormalizedJob[
       rawText = heading && !GENERIC_JOB_TITLE.test(heading) && heading.length <= 120 ? heading : titleFromUrl(absUrl) || "";
     }
     if (rawText.length < 5 || rawText.length > 120) return;
-    if (seenUrls.has(absUrl)) return;
+    // The same posting linked twice on one page (another case, a trailing slash): kept once
+    const linkKey = samePostingLink(absUrl);
+    if (seenUrls.has(absUrl) || seenUrls.has(linkKey)) return;
     seenUrls.add(absUrl);
+    seenUrls.add(linkKey);
 
     // Store only a location the card itself names; never a default city or a placeholder.
     const parentText = $(el).parent().text().replace(/\s+/g, " ").trim();

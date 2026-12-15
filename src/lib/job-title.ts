@@ -11,6 +11,11 @@ export function cleanJobTitle(s: string | null | undefined): string {
   return String(s ?? "").replace(/\s+/g, " ").trim();
 }
 
+/** A career-page link compared without case, fragment or trailing slash ("…/engineer" = "…/Engineer/"). */
+export function samePostingLink(url: string): string {
+  return "link:" + String(url).trim().toLowerCase().replace(/#.*$/, "").replace(/\/+(\?|$)/, "$1");
+}
+
 /** "Boston, MA", "Tel-Aviv, IL", "New York, US", "Munich, Germany", "Remote". */
 const PLACE = /^(?:remote|hybrid|[A-Z][\p{L}.' -]{1,40}, ?(?:[A-Z]{2,3}|[A-Z][\p{L}]+(?: [A-Z][\p{L}]+)?))$/u;
 
