@@ -81,11 +81,18 @@ test("events and report: one executive role event per title, places listed; Othe
   const rows = R.buildRows(batch, E.buildEvents(source, batch), []);
   const manifest = { batch_id: "B-2", rules_version: rules.version, batch_date: batch.batch_date, jobs_as_of: batch.jobs_as_of, rules_json: JSON.stringify(rules) };
   const cur = P.fromRelease(manifest, rows.map((r) => [r[0], r[1], String(r[2]), r[3]]));
-  const d = P.weeklyReportData(cur, null, { reportDate: "2026-12-21", atlasBase: "https://atlas.example" });
-  const role = d.observed.exec_roles.find((r) => r.title === execJob.title.trim() && r.company.name);
-  assert.ok(role.locations.includes("New York, US"));
-  const table = P.slidePlan(d).find((s) => /Executive roles/.test(s.tokens.title)).table.rows;
-  assert.ok(table.some((r) => r[1].includes("New York, US")), "the report lists the role once with its places");
+  // The report's new roles come from the Atlas week: the same two postings are one role there too.
+  const co = { name: "Company " + execJob.company_id, slug: "c" + execJob.company_id, path: "/companies/c" + execJob.company_id };
+  const weekly = require("../src/core/digest.js").parseWeekly({
+    schema_version: 1, window: { from: "2026-12-14T07:00:00Z", to: "2026-12-21T07:00:00Z" }, rounds: [], new_companies: [], exits: [], hiring: [],
+    new_jobs: [{ company: co, title: execJob.title, location: execJob.location, url: execJob.apply_url }, { company: co, title: " " + execJob.title, location: "New York, US", url: execJob.apply_url + "-ny" }],
+    new_jobs_available: true,
+  });
+  const d = P.weeklyReportData(cur, null, { reportDate: "2026-12-21", atlasBase: "https://atlas.example", weekly });
+  assert.equal(d.observed.exec_roles.length, 1, "one role for both postings");
+  assert.ok(d.observed.exec_roles[0].locations.includes("New York, US"));
+  const table = P.slidePlan(d).find((s) => /executive roles/i.test(s.tokens.title || "")).table.rows;
+  assert.ok(table.some((r) => r[2].includes("New York, US")), "the report lists the role once with its places");
   const sectors = d.observed.sectors.map((s) => s.sector);
   assert.equal(sectors.at(-1), "Other", "Other last, even when it is large");
 });

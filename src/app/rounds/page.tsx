@@ -1,5 +1,6 @@
 import { queryRounds } from "@/lib/queries";
 import { RoundsExplorer } from "@/components/RoundsExplorer";
+import { DigestSubscribe } from "@/components/DigestSubscribe";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,8 @@ export default async function RoundsPage() {
           investors, and M&amp;A exits.
         </p>
       </div>
+
+      <DigestSubscribe variant="compact" />
 
       <RoundsExplorer
         rounds={data.rounds}

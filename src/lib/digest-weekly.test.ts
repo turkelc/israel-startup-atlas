@@ -33,6 +33,14 @@ test("window, announced dates, open jobs and hiring eligibility", async () => {
   assert.ok(!D.hiringEligible({ ...ok, lastSuccessAt: "2026-12-17T00:00:00Z" }, "2026-12-01T00:00:00Z", W), "stale");
   assert.ok(!D.hiringEligible(ok, "2026-12-15T00:00:00Z", W), "archive too young: every job would look new");
   assert.ok(D.isHttpUrl("https://a.example/x") && !D.isHttpUrl("javascript:alert(1)") && !D.isHttpUrl(null));
+  assert.equal(D.oneSentence("Cybersecurity", "Acme protects cloud workloads. Founded in 2020.", "Cybersecurity"), "Acme protects cloud workloads.",
+    "a tagline that only repeats the sector gives way to the description's first sentence");
+  assert.equal(D.oneSentence("", "", "Other"), "", "no text: nothing is written");
+  assert.equal(D.oneSentence("AI agents for Inc. 5000 finance teams", null), "AI agents for Inc. 5000 finance teams");
+  assert.ok(D.oneSentence("x ".repeat(200), null).length <= 160);
+  assert.equal(D.digestLogo("https://a.example/logo.JPG"), "https://a.example/logo.JPG");
+  assert.equal(D.digestLogo("https://a.example/favicon.ico"), null);
+  assert.equal(D.digestLogo("https://www.google.com/s2/favicons?domain=a.example&sz=128"), null, "the favicon fallback");
 });
 
 test("buildWeeklyDigest: sourced records of the week only, hidden companies left out, no personal data", async () => {
@@ -80,6 +88,8 @@ test("buildWeeklyDigest: sourced records of the week only, hidden companies left
       job(8, 1, "web", "2026-12-15T00:00:00Z", null),
     ].join(",\n")};`);
 
+  sqlite.exec("UPDATE companies SET logo_url = 'https://acme.com/img/logo.png?v=2' WHERE id = 1; UPDATE companies SET logo_url = 'https://newco.ai/logo.svg' WHERE id = 3;");
+  sqlite.exec("UPDATE job_history SET title = 'VP  Marketing ', department = 'Marketing' WHERE job_key = 'k3'");
   const d = await buildWeeklyDigest(NOW);
   assert.equal(d.schema_version, DIGEST_SCHEMA_VERSION);
   assert.deepEqual(d.window, W);
@@ -95,6 +105,13 @@ test("buildWeeklyDigest: sourced records of the week only, hidden companies left
   assert.deepEqual(d.hiring.map((h) => [h.company.slug, h.open_before, h.open_now, h.growth]), [["hirer", 1, 5, 4]],
     "ATS data only; career-page jobs are left out");
   assert.equal(d.hiring_available, true);
+  assert.equal(d.rounds[0].company.tagline, "Cloud security", "the company's own tagline");
+  assert.equal(d.rounds[0].company.logo_url, "https://acme.com/img/logo.png?v=2");
+  assert.equal(d.rounds[1].company.logo_url, null, "an SVG logo is not shown (email clients and Slides can't)");
+  assert.deepEqual(d.new_jobs.map((j) => [j.company.slug, j.title]), [["hirer", "Job 2"], ["hirer", "VP Marketing"], ["hirer", "Job 4"], ["hirer", "Job 5"]],
+    "first seen this week and still open, ATS companies with an archive of 8+ days only; titles trimmed");
+  assert.equal(d.new_jobs[1].department, "Marketing");
+  assert.equal(d.new_jobs_available, true);
   assert.equal(d.send, true);
 
   const text = JSON.stringify(d);
@@ -108,4 +125,6 @@ test("buildWeeklyDigest: sourced records of the week only, hidden companies left
   const quiet = await buildWeeklyDigest(new Date("2027-02-01T07:30:00Z"));
   assert.equal(quiet.rounds.length + quiet.exits.length, 0);
   assert.equal(quiet.send, false, "no round and no exit: no digest");
+  assert.equal(quiet.new_jobs_available, false, "no company with fresh, reliable job data: no new-roles section");
+  assert.deepEqual(quiet.new_jobs, []);
 });

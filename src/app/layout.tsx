@@ -5,6 +5,8 @@ import Script from "next/script";
 import { Github, Linkedin } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { hasLiveSignalsBatch } from "@/lib/signals-source";
+import { DigestSubscribe } from "@/components/DigestSubscribe";
+import { digestFormUrl } from "@/lib/digest-form";
 
 // Analytics: set NEXT_PUBLIC_GA_ID in Vercel to a Tag Manager container (GTM-XXXXXXX) or a GA4 ID (G-XXXXXXXXXX); nothing loads when empty
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID;
@@ -62,6 +64,12 @@ export default async function RootLayout({
             </div>
             <div className="flex items-center gap-3">
               <Link href="/about" className="hover:text-blue-600">About &amp; methodology</Link>
+              {digestFormUrl() && (
+                <>
+                  <span>·</span>
+                  <DigestSubscribe variant="link" />
+                </>
+              )}
               <span>·</span>
               <span>
                 Built by{" "}

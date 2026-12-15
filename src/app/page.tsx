@@ -15,6 +15,7 @@ import { CompanyLogo } from "@/components/CompanyLogo";
 import { StatusBadge } from "@/components/StatusBadge";
 import { FundingExplorer } from "@/components/FundingExplorer";
 import { AutoSyncWatcher } from "@/components/AutoSyncWatcher";
+import { DigestSubscribe } from "@/components/DigestSubscribe";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,8 @@ export default async function HomePage() {
           </div>
         </div>
       </div>
+
+      <DigestSubscribe variant="banner" />
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">

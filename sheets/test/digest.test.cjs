@@ -87,13 +87,13 @@ const WEEKLY = {
   schema_version: 1,
   window: { from: "2026-12-14T07:00:00.000Z", to: "2026-12-21T07:00:00.000Z" },
   rounds: [
-    { company: { name: "Acme <b>&</b>", slug: "acme", path: "/companies/acme" }, round_type: "Series B", amount_usd: 40000000, announced_date: "2026-12-15",
+    { company: { name: "Acme <b>&</b>", slug: "acme", path: "/companies/acme", tagline: "Cloud security for banks.", logo_url: "https://acme.example/logo.png" }, round_type: "Series B", amount_usd: 40000000, announced_date: "2026-12-15",
       investors: [{ name: "VC A", is_lead: true }, { name: "VC B", is_lead: false }], source_url: "https://news.example/a" },
     { company: { name: "NewCo", slug: "newco", path: "/companies/newco" }, round_type: "Seed", amount_usd: null, announced_date: "2026-12-14", investors: [], source_url: "https://news.example/n" },
     { company: { name: "NoSource", slug: "nos", path: "/companies/nos" }, round_type: "Seed", amount_usd: 1, announced_date: "2026-12-14", investors: [], source_url: "javascript:alert(1)" },
     { company: { name: "Evil", slug: "x", path: "https://evil.example" }, round_type: "Seed", amount_usd: 1, announced_date: "2026-12-14", investors: [], source_url: "https://news.example/e" },
   ],
-  new_companies: [{ company: { name: "NewCo", slug: "newco", path: "/companies/newco" }, sector: "AI & ML", tagline: "Retail AI", source_url: "https://news.example/n" }],
+  new_companies: [{ company: { name: "NewCo", slug: "newco", path: "/companies/newco", tagline: "Retail AI for grocers.", logo_url: "https://newco.example/logo.svg" }, sector: "AI & ML", tagline: "Retail AI", source_url: "https://news.example/n" }],
   exits: [
     { company: { name: "BuyMe", slug: "buyme", path: "/companies/buyme" }, exit_type: "Acquisition", acquirer: "BigCo", price_usd: 300000000, announced_date: "2026-12-18", source_url: "https://news.example/x" },
     { company: { name: "ListCo", slug: "listco", path: "/companies/listco" }, exit_type: "IPO", acquirer: "NASDAQ: LST", price_usd: null, announced_date: "2026-12-17", source_url: "https://news.example/i" },
@@ -148,6 +148,15 @@ test("digest content: sections in order, sourced, announced dates, GTM labeled i
   const real = G.digestContent(G.parseWeekly(WEEKLY), d.inferred, OPTS);
   const first = d.inferred.find((g) => g.items.length);
   assert.ok(real.html.includes(G.esc(first.items[0].company.name + ": " + first.label)));
+
+  // Logos, one-sentence summaries, no internal notes.
+  assert.match(c.html, /<img src="https:\/\/acme\.example\/logo\.png"/, "the company's logo");
+  assert.ok(!/logo\.svg/.test(c.html), "an SVG logo is not used (most email clients can't show it)");
+  assert.match(c.html, />NE<\/div>/, "no usable logo: the initials badge");
+  assert.match(c.html, /Cloud security for banks\./);
+  assert.match(c.html, /Retail AI for grocers\./, "the Atlas one-sentence summary");
+  assert.match(c.text, /\n  Cloud security for banks\./);
+  assert.ok(!/applicant tracking system|Observed|release|scoring rules/i.test(c.html + c.text), "no internal notes");
 
   const noGtm = G.digestContent(G.parseWeekly({ ...WEEKLY, hiring: [], new_companies: [] }), null, OPTS);
   assert.ok(!/GTM signals|New on the Atlas|Biggest growth/.test(noGtm.html), "empty sections are left out");

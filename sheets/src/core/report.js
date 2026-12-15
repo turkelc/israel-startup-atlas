@@ -1,16 +1,20 @@
 /**
- * Growth Signals core: the weekly executive report. Plain JavaScript (Apps Script and Node), no Apps Script APIs.
+ * Growth Signals core: the weekly report "Israel Startup Weekly", an outward-facing deck. Plain JavaScript (Apps
+ * Script and Node), no Apps Script APIs.
  *
- * Input is the published release only (the Release tab: approved, validated, checksummed), never drafts.
+ * Inputs:
+ *   - the published release (the Release tab: approved, validated, checksummed), never drafts: scores, tier changes,
+ *     movers, sectors and the inferred GTM entries, plus the release's own job classification rules;
+ *   - the Atlas week (GET /api/digest/weekly, parsed by AtlasDigest.parseWeekly), the same data as the digest email:
+ *     the week's funding rounds and the postings first seen in the week (classified here into executive roles).
  *   fromRelease(manifest, rows)             → the current release as companies + events
  *   snapshot(current, reportDate)           → the compact baseline stored after each report ("Report Baseline" tab)
  *   weeklyReportData(current, baseline, o)  → every number and list in the report, each with its source
  *   slidePlan(data)                         → the slides to render (the app layer only draws them)
  *
- * Observed facts (funding rounds, open executive roles, score and tier changes, sector and coverage counts) and
- * inferred opportunities (a company entering Tier 1–2 for a GTM category) are kept in separate sections and the
- * inferred ones are always labeled "Inferred, not purchase intent". Nothing is estimated or filled in: a missing
- * amount is shown as "undisclosed", a missing comparison as "first report".
+ * No internal notes in the deck (release ids, rules, coverage). Inferred GTM entries stay labeled "Inferred, not
+ * purchase intent". Nothing is estimated or filled in: a missing amount is "undisclosed", a missing company summary
+ * stays empty, and a section with nothing to show is left out.
  */
 var AtlasReport = (function () {
   var SNAPSHOT_VERSION = 1;
@@ -19,16 +23,14 @@ var AtlasReport = (function () {
   var MIN_MOVERS = 5;
   var TOP_N = 5;
   var TABLE_ROWS = 10;
-  var FIRST_REPORT_DAYS = 7;
   var INFERRED_LABEL = "Inferred, not purchase intent";
-  var COVERAGE_LABELS = {
-    covered: "Job board read in full",
-    covered_partial: "Career page read (may be incomplete)",
-    confirmed_zero: "Job board read, no open jobs",
-    no_source: "No job source found",
-    unknown: "Job source not checked yet",
-  };
   var DAY = 86400000;
+  var CARDS_PER_SLIDE = 4;
+
+  function deps() {
+    if (typeof require !== "undefined") return { Classify: require("./classify.js"), Scoring: require("./scoring.js") };
+    return { Classify: AtlasClassify, Scoring: AtlasScoring };
+  }
 
   function parseDay(s) {
     var m = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -44,6 +46,23 @@ var AtlasReport = (function () {
     return "$" + Math.round(n);
   }
   function trim(x) { return String(Math.round(x * 10) / 10); }
+  /** "Acme Robotics" -> "AR": the badge shown when a company has no usable logo. */
+  function initials(name) {
+    var w = String(name || "").replace(/[^A-Za-z0-9 ]+/g, " ").trim().split(/\s+/).filter(Boolean);
+    return ((w[0] || "?").charAt(0) + (w.length > 1 ? w[1].charAt(0) : (w[0] || "").charAt(1) || "")).toUpperCase();
+  }
+  /** The Monday of a YYYY-MM-DD date's week (ISO weeks start on Monday), as YYYY-MM-DD. */
+  function mondayOf(day) {
+    var t = parseDay(day);
+    if (t === null) return day || "";
+    var d = new Date(t), dow = d.getUTCDay() || 7;
+    return new Date(t - (dow - 1) * DAY).toISOString().slice(0, 10);
+  }
+  /** "2026-12-14" -> "14/12/2026" */
+  function dmy(day) {
+    var m = String(day || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? m[3] + "/" + m[2] + "/" + m[1] : String(day || "");
+  }
   function num(x) { return x === null || x === undefined || x === "" || isNaN(Number(x)) ? null : Number(x); }
   function tierText(t) { return t ? "Tier " + t : "no tier"; }
   function byName(a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; }
@@ -73,7 +92,7 @@ var AtlasReport = (function () {
     });
     return {
       batch_id: manifest.batch_id, rules_version: manifest.rules_version, batch_date: manifest.batch_date,
-      jobs_as_of: manifest.jobs_as_of, labels: rules.labels || {},
+      jobs_as_of: manifest.jobs_as_of, labels: rules.labels || {}, classification: Array.isArray(rules.classification) ? rules.classification : [],
       companies: order.map(function (id) { return byId[id]; }).filter(function (c) { return c.name; }),
       events: events,
     };
@@ -134,39 +153,47 @@ var AtlasReport = (function () {
   function weeklyReportData(current, baseline, opts) {
     opts = opts || {};
     var base = (opts.atlasBase || "").replace(/\/$/, "");
-    var reportMs = parseDay(opts.reportDate);
     var first = !baseline;
     var prev = baseline ? baseline.companies : {};
-    var prevEvents = {};
-    (baseline ? baseline.events : []).forEach(function (id) { prevEvents[id] = true; });
     var byId = {};
     current.companies.forEach(function (c) { byId[c.id] = c; });
     var label = function (k) { return current.labels[k] || k; };
 
-    // New funding rounds: not in last week's release; on the first report, announced in the last 7 days.
-    var rounds = current.events.filter(function (e) {
-      if (e.event_type !== "funding" || !byId[e.company_id]) return false;
-      if (!first) return !prevEvents[e.event_id];
-      var t = parseDay(e.event_date);
-      return t !== null && reportMs !== null && reportMs - t >= 0 && reportMs - t <= FIRST_REPORT_DAYS * DAY;
-    }).map(function (e) {
-      var f = e.facts || {};
+    // The week's funding rounds and new executive roles come from the Atlas week (the digest's data).
+    var weekly = opts.weekly || null;
+    var atlasRef = function (c) {
+      return { name: c.name, url: base + c.path, tagline: c.tagline || "", logo_url: c.logo_url || null, initials: initials(c.name) };
+    };
+    var rounds = (weekly ? weekly.rounds : []).map(function (r) {
       return {
-        company: ref(byId[e.company_id], base), event_id: e.event_id, round_type: f.round_type || f.category || "Round",
-        amount_usd: num(f.amount_usd), amount_text: usd(f.amount_usd), date: e.event_date || "",
-        investors: (f.investors || []).map(function (i) { return typeof i === "string" ? i : i && i.name; }).filter(Boolean),
-        verify_status: f.verify_status || "", sources: (e.source_urls || []).filter(Boolean),
+        company: atlasRef(r.company), round_type: r.round_type || "Undisclosed", amount_usd: num(r.amount_usd), amount_text: usd(r.amount_usd),
+        date: r.announced_date || "", investors: (r.investors || []).map(function (i) { return i.name + (i.is_lead ? " (lead)" : ""); }),
+        sources: r.source_url ? [r.source_url] : [],
       };
     }).sort(function (a, b) { return (b.amount_usd || 0) - (a.amount_usd || 0) || byName(a.company, b.company); });
 
-    // Open executive roles: new since last week; on the first report, every role open now.
-    var roles = current.events.filter(function (e) {
-      return e.event_type === "executive_role_open" && byId[e.company_id] && (first || !prevEvents[e.event_id]);
-    }).map(function (e) {
-      var f = e.facts || {};
-      return { company: ref(byId[e.company_id], base), event_id: e.event_id, title: f.title || "", level: f.level || "", area: f.area || "",
-        locations: Array.isArray(f.locations) ? f.locations : [], sources: (e.source_urls || []).filter(Boolean) };
-    }).sort(function (a, b) { return byName(a.company, b.company) || (a.title < b.title ? -1 : 1); });
+    // New executive roles: postings first seen this week, classified with the release's own rules, one per title.
+    // Left out entirely (null) when the job archive is too young to tell new postings from old ones.
+    var roles = null;
+    if (weekly && weekly.new_jobs_available) {
+      var C = deps().Classify, S = deps().Scoring;
+      var results = C.classifyJobs(weekly.new_jobs, current.classification || []);
+      var byCompany = {}, order = [];
+      weekly.new_jobs.forEach(function (j, i) {
+        var x = results[i];
+        if (!x || x.excluded || !x.exec) return;
+        var k = j.company.path;
+        if (!byCompany[k]) { byCompany[k] = { company: j.company, jobs: [] }; order.push(k); }
+        byCompany[k].jobs.push({ title: j.title, level: x.exec.level, area: x.exec.area, url: j.url, job_id: j.url, location: j.location });
+      });
+      roles = [];
+      order.forEach(function (k) {
+        S.groupRoles(byCompany[k].jobs).forEach(function (g) {
+          roles.push({ company: atlasRef(byCompany[k].company), title: g.title, level: g.level || "", area: g.area || "", locations: g.locations, sources: [g.url] });
+        });
+      });
+      roles.sort(function (a, b) { return byName(a.company, b.company) || (a.title < b.title ? -1 : 1); });
+    }
 
     // Tier changes per GTM score (a company new to the population counts as "not in last report").
     var tierChanges = [];
@@ -242,15 +269,6 @@ var AtlasReport = (function () {
       return (a.sector === "Other") - (b.sector === "Other") || b.companies - a.companies || (a.sector < b.sector ? -1 : 1); // "Other" last
     });
 
-    // Data coverage: how each company's hiring data was read.
-    var covNow = {}, covPrev = {};
-    current.companies.forEach(function (c) { covNow[c.coverage_state] = (covNow[c.coverage_state] || 0) + 1; });
-    Object.keys(prev).forEach(function (id) { var st = prev[id][2]; covPrev[st] = (covPrev[st] || 0) + 1; });
-    var states = Object.keys(COVERAGE_LABELS).concat(Object.keys(covNow).filter(function (s) { return !COVERAGE_LABELS[s]; }).sort());
-    var coverage = states.filter(function (s) { return covNow[s] || covPrev[s]; }).map(function (s) {
-      return { state: s, label: COVERAGE_LABELS[s] || s, companies: covNow[s] || 0, prev: first ? null : covPrev[s] || 0 };
-    });
-
     // Inferred: companies entering Tier 1–2 of a GTM score, with the observed facts behind it.
     var inferred = GTM_KEYS.map(function (k) {
       var items = [];
@@ -275,22 +293,20 @@ var AtlasReport = (function () {
 
     return {
       meta: {
-        report_date: opts.reportDate, batch_id: current.batch_id, rules_version: current.rules_version, batch_date: current.batch_date,
-        jobs_as_of: current.jobs_as_of || "", atlas_base: base, first_report: first,
+        report_date: opts.reportDate, week_of: mondayOf(opts.reportDate), batch_id: current.batch_id, rules_version: current.rules_version, batch_date: current.batch_date,
+        jobs_as_of: current.jobs_as_of || "", atlas_base: base, first_report: first, atlas_week: !!weekly, roles_available: roles !== null,
         baseline_batch_id: baseline ? baseline.batch_id : null, baseline_report_date: baseline ? baseline.report_date : null,
         same_batch: !!baseline && baseline.batch_id === current.batch_id,
         rules_changed: !!baseline && baseline.rules_version !== current.rules_version,
         baseline_rules_version: baseline ? baseline.rules_version : null,
-        rounds_basis: first ? "announced in the last " + FIRST_REPORT_DAYS + " days" : "new since the last report",
-        roles_basis: first ? "open now" : "new since the last report",
       },
       kpis: {
-        companies: current.companies.length, new_rounds: rounds.length,
+        new_rounds: rounds.length,
         new_rounds_usd: rounds.reduce(function (s, r) { return s + (r.amount_usd || 0); }, 0),
         undisclosed_rounds: rounds.filter(function (r) { return !r.amount_usd; }).length,
-        exec_roles: roles.length, tier12: tier12,
+        exec_roles: roles === null ? null : roles.length, tier12: tier12,
       },
-      observed: { new_rounds: rounds, exec_roles: roles, tier_changes: tierChanges, movers: movers, sectors: sectors, coverage: coverage },
+      observed: { new_rounds: rounds, exec_roles: roles, tier_changes: tierChanges, movers: movers, sectors: sectors },
       inferred: inferred,
     };
   }
@@ -327,7 +343,7 @@ var AtlasReport = (function () {
     return M[x.getUTCMonth()] + " " + x.getUTCDate() + ", " + x.getUTCFullYear();
   }
 
-  /** The comparison line used on the title and in the email. */
+  /** The comparison line in the owner's email (never in the deck). */
   function comparisonLine(m) {
     if (m.first_report) return "First report: no comparison with an earlier week.";
     var s = "Compared with the report of " + dateLabel(m.baseline_report_date) + " (release " + m.baseline_batch_id + ").";
@@ -336,58 +352,71 @@ var AtlasReport = (function () {
     return s;
   }
 
+  /** "Week of 14/12/2026" */
+  function weekLabel(m) { return "Week of " + dmy(m.week_of); }
+
   /**
-   * Slides in order. Each: { layout, tokens, table?: { header, rows, more, empty }, chart?: id }.
-   * Layouts: title, kpi, table, chart, inferred, method. A cell is text or { text, url }.
+   * Slides in order. Each: { layout, tokens, table?, chart?, cards?, kpis?, logo?, link? }.
+   * Layouts: title, kpi, cards, table, chart, inferred, end. A table cell is text or { text, url }.
+   * A section with nothing to show is left out, except the funding rounds (the week's main content), which say so.
    */
   function slidePlan(d) {
     var m = d.meta, k = d.kpis, o = d.observed, slides = [];
-    var releaseLine = "Release " + m.batch_id + " · scoring rules " + m.rules_version + " · job data as of " + dateLabel(String(m.jobs_as_of || m.batch_date).slice(0, 10));
+    var base = m.atlas_base;
 
-    slides.push({ layout: "title", tokens: { title: "Growth Signals weekly report", subtitle: dateLabel(m.report_date), release: releaseLine, comparison: comparisonLine(m) } });
+    slides.push({ layout: "title", logo: true, tokens: { title: "Israel Startup Weekly", subtitle: weekLabel(m) } });
 
-    var roundsText = k.new_rounds + (k.undisclosed_rounds ? " (" + k.undisclosed_rounds + " undisclosed)" : "");
-    slides.push({ layout: "kpi", tokens: {
-      title: "This week at a glance", note: "Observed facts from the published release. " + comparisonLine(m),
-      kpi1_value: String(k.companies), kpi1_label: "Companies scored",
-      kpi2_value: roundsText, kpi2_label: "Funding rounds, " + m.rounds_basis,
-      kpi3_value: k.new_rounds_usd ? usd(k.new_rounds_usd) : "–", kpi3_label: "Disclosed in those rounds",
-      kpi4_value: String(k.exec_roles), kpi4_label: "Executive roles, " + m.roles_basis,
-    } });
+    var kpis = [
+      { value: k.new_rounds + (k.undisclosed_rounds ? " (" + k.undisclosed_rounds + " undisclosed)" : ""), label: "Funding rounds" },
+      { value: k.new_rounds_usd ? usd(k.new_rounds_usd) : "–", label: "Disclosed funding" },
+    ];
+    if (m.roles_available) kpis.push({ value: String(k.exec_roles), label: "New executive roles" });
+    slides.push({ layout: "kpi", kpis: kpis, tokens: { title: "This week at a glance", note: "" } });
 
-    var rr = o.new_rounds.map(function (r) {
-      return [cellLink(r.company.name, r.company.url), r.round_type, r.amount_text, r.date, r.investors.slice(0, 3).join(", ") || "–",
-        r.sources.length ? cellLink("source", r.sources[0]) : "–"];
+    // Funding rounds: one card per round, 4 per slide.
+    var cards = o.new_rounds.map(function (r) {
+      return {
+        name: r.company.name, url: r.company.url, tagline: r.company.tagline, logo_url: r.company.logo_url, initials: r.company.initials,
+        line: r.round_type + " · " + (r.amount_usd ? r.amount_text : "Amount undisclosed"),
+        investors: r.investors.length ? "Investors: " + r.investors.slice(0, 5).join(", ") + (r.investors.length > 5 ? " and " + (r.investors.length - 5) + " more" : "") : "",
+        source: r.sources[0] || null,
+      };
     });
-    var c1 = cap(rr, rr.length);
-    slides.push({ layout: "table", tokens: { title: "Funding rounds (" + m.rounds_basis + ")", note: "Observed. Each round links to the article it was taken from." },
-      table: { header: ["Company", "Round", "Amount", "Date", "Investors", "Source"], rows: c1.rows, more: c1.more, empty: "No funding rounds " + m.rounds_basis + "." } });
+    var pages = Math.max(1, Math.ceil(cards.length / CARDS_PER_SLIDE));
+    for (var p = 0; p < pages; p++) {
+      slides.push({ layout: "cards", tokens: { title: "Funding rounds" + (pages > 1 ? " (" + (p + 1) + "/" + pages + ")" : ""), note: "" },
+        cards: cards.slice(p * CARDS_PER_SLIDE, (p + 1) * CARDS_PER_SLIDE), empty: "No new funding rounds this week." });
+    }
 
-    var er = o.exec_roles.map(function (r) {
-      return [cellLink(r.company.name, r.company.url), r.title + (r.locations.length ? " (" + r.locations.join(", ") + ")" : ""), r.level || "–", r.area || "–", r.sources.length ? cellLink("job posting", r.sources[0]) : "–"];
-    });
-    var c2 = cap(er, er.length);
-    slides.push({ layout: "table", tokens: { title: "Executive roles (" + m.roles_basis + ")", note: "Observed open job postings. A posting shows hiring, not an appointment." },
-      table: { header: ["Company", "Role", "Level", "Area", "Link"], rows: c2.rows, more: c2.more, empty: "No executive roles " + m.roles_basis + "." } });
+    // New executive roles: only when the job archive can tell new postings from old ones.
+    if (m.roles_available) {
+      var er = o.exec_roles.map(function (r) {
+        return [cellLink(r.company.name, r.company.url), r.title, r.locations.join(", ") || "–", r.sources.length ? cellLink("Job posting", r.sources[0]) : "–"];
+      });
+      var c2 = cap(er, er.length);
+      slides.push({ layout: "table", tokens: { title: "New executive roles", note: "" },
+        table: { header: ["Company", "Role", "Location", "Link"], rows: c2.rows, more: c2.more, more_text: base ? "Every open job: " + base + "/jobs" : "", empty: "No new executive roles this week." } });
+    }
 
-    // Without a comparison (first report) the comparison slides would be empty: they are left out; the title slide says why.
     if (!m.first_report) {
       var tc = o.tier_changes.map(function (t) { return [cellLink(t.company.name, t.company.url), t.label, t.from, t.to, t.score === null ? "–" : String(t.score)]; });
-      var c3 = cap(tc, tc.length);
-      slides.push({ layout: "table", tokens: { title: "Tier changes by GTM score", note: "Observed change in the published scores. " + (m.rules_changed ? "Includes the effect of the rule change." : "") },
-        table: { header: ["Company", "GTM score", "Last report", "Now", "Score"], rows: c3.rows, more: c3.more,
-          empty: m.first_report ? "First report: tier changes appear from next week." : "No tier changes." } });
+      if (tc.length) {
+        var c3 = cap(tc, tc.length);
+        slides.push({ layout: "table", tokens: { title: "Tier changes by GTM score", note: "" },
+          table: { header: ["Company", "GTM score", "Last week", "Now", "Score"], rows: c3.rows, more: c3.more, more_text: base ? "All scores: " + base + "/signals" : "", empty: "" } });
+      }
 
       var mv = [];
       SCORE_KEYS.forEach(function (key) {
         var x = o.movers[key];
-        if (!x.available) { mv.push([x.label, "–", "–", x.reason]); return; }
+        if (!x.available) return;
         x.up.slice(0, 3).forEach(function (r) { mv.push([x.label, cellLink(r.company.name, r.company.url), r.from + " → " + r.to, signed(r.delta)]); });
         x.down.slice(0, 3).forEach(function (r) { mv.push([x.label, cellLink(r.company.name, r.company.url), r.from + " → " + r.to, signed(r.delta)]); });
-        if (!x.up.length && !x.down.length) mv.push([x.label, "–", "–", "No score moved."]);
       });
-      slides.push({ layout: "table", tokens: { title: "Top movers by score", note: "Observed. Up to 3 up and 3 down per score, among companies scored in both reports (at least " + MIN_MOVERS + ")." },
-        table: { header: ["Score", "Company", "Last report → now", "Change"], rows: mv.slice(0, 24), more: 0, empty: "" } });
+      if (mv.length) {
+        slides.push({ layout: "table", tokens: { title: "Top movers by score", note: "" },
+          table: { header: ["Score", "Company", "Last week → now", "Change"], rows: mv.slice(0, 24), more: 0, empty: "" } });
+      }
     }
 
     var sec = o.sectors.slice(0, TABLE_ROWS).map(function (s) {
@@ -396,48 +425,31 @@ var AtlasReport = (function () {
       return [s.sector, s.companies + d(s.companies, p && p.companies), s.avg_growth === null ? "–" : s.avg_growth + (p && p.avg_growth !== null ? d(s.avg_growth, p.avg_growth) : ""),
         s.tier12 + d(s.tier12, p && p.tier12), s.funding_usd ? usd(s.funding_usd) : "–"];
     });
-    slides.push({ layout: "chart", chart: "sectors", tokens: { title: "Sector trends", note: "Observed. Change since the last report in brackets. Tier 1–2 counts a company once if it is in Tier 1 or 2 of any GTM score. Funding is the disclosed total of rounds in the last 12 months." },
-      table: { header: ["Sector", "Companies", "Avg Growth", "Tier 1–2", "Funding (12 mo)"], rows: sec, more: Math.max(0, o.sectors.length - TABLE_ROWS), empty: "" } });
-
-    var cov = o.coverage.map(function (c) { return [c.label, c.companies + (c.prev === null ? "" : " (" + signed(c.companies - c.prev) + ")")]; });
-    slides.push({ layout: "chart", chart: "coverage", tokens: { title: "Data coverage", note: "How each company's hiring data was read. Scores with little data carry a low-coverage label and no tier." },
-      table: { header: ["Hiring data", "Companies"], rows: cov, more: 0, empty: "" } });
+    slides.push({ layout: "chart", chart: "sectors", tokens: { title: "Sector trends", note: m.first_report ? "" : "Change since last week in brackets." },
+      table: { header: ["Sector", "Companies", "Avg Growth", "Tier 1–2", "Funding (12 mo)"], rows: sec, more: Math.max(0, o.sectors.length - TABLE_ROWS), more_text: "", empty: "" } });
 
     (m.first_report ? [] : d.inferred).forEach(function (g) {
+      if (!g.items.length) return;
       var rows = g.items.map(function (it) {
         var facts = it.facts.map(function (f) { return f.text; }).join("; ") || "–";
         var src = it.facts.filter(function (f) { return f.url; })[0];
-        return [cellLink(it.company.name, it.company.url), facts, src ? cellLink("source", src.url) : "–", it.from + " → " + it.to + (it.score === null ? "" : " (score " + it.score + ")")];
+        return [cellLink(it.company.name, it.company.url), facts, src ? cellLink("Source", src.url) : "–", it.from + " → " + it.to];
       });
       var c = cap(rows, rows.length);
       slides.push({ layout: "inferred", tokens: { title: "Possible fit: " + g.label, banner: INFERRED_LABEL,
-        note: "Companies that entered Tier 1–2 for " + g.label + ". The tier is inferred from the observed facts shown; it is not a sign of purchase intent." },
-        table: { header: ["Company", "Observed facts", "Source", "Inferred tier"], rows: c.rows, more: c.more,
-          empty: m.first_report ? "First report: companies entering Tier 1–2 appear from next week." : "No company entered Tier 1–2 this week." } });
+        note: "Companies that entered Tier 1–2 for " + g.label + ". The tier is inferred from the facts shown; it is not a sign of purchase intent." },
+        table: { header: ["Company", "Facts", "Source", "Tier"], rows: c.rows, more: c.more, more_text: base ? "All scores: " + base + "/signals" : "", empty: "" } });
     });
 
-    slides.push({ layout: "method", tokens: { title: "Method and limits", body: methodText(m) } });
+    var about = base ? base + "/about" : "";
+    slides.push({ layout: "end", link: about || null, tokens: { line: "Data and methodology: " + (about || "the Israel Startup Atlas About page") } });
     return slides;
-  }
-
-  function methodText(m) {
-    return [
-      "Source: the published Growth Signals release " + m.batch_id + " (scoring rules " + m.rules_version + "), approved in the operations sheet and imported into the Israel Startup Atlas. Drafts are never used.",
-      "Observed facts: funding rounds from news articles (each linked), open jobs read from company job boards and career pages, and the published scores.",
-      "Inferred: a GTM tier is a rule-based estimate of possible product relevance. It is not purchase intent and not a buying signal.",
-      "Limits: job data covers only companies whose job board could be read; amounts are shown only when disclosed; a company with little data gets no tier. Nothing in this report is estimated or filled in.",
-      "Comparison: " + comparisonLine(m),
-      "Methodology: " + (m.atlas_base ? m.atlas_base + "/about#growth-signals" : "see the Atlas About page"),
-    ].join("\n\n");
   }
 
   /** Chart data (rows for the hidden Report Data tab): header + rows. */
   function chartData(d, id) {
     if (id === "sectors") {
       return [["Sector", "Companies", "Tier 1–2"]].concat(d.observed.sectors.slice(0, 10).map(function (s) { return [s.sector, s.companies, s.tier12]; }));
-    }
-    if (id === "coverage") {
-      return [["Hiring data", "Companies"]].concat(d.observed.coverage.map(function (c) { return [c.label, c.companies]; }));
     }
     throw new Error("unknown chart " + id);
   }
@@ -446,17 +458,15 @@ var AtlasReport = (function () {
   function emailText(d, deckUrl) {
     var m = d.meta, k = d.kpis;
     var lines = [
-      "Growth Signals weekly report, " + dateLabel(m.report_date),
+      "Israel Startup Weekly: " + weekLabel(m),
       "",
       deckUrl,
       "",
       comparisonLine(m),
       "Release " + m.batch_id + ", scoring rules " + m.rules_version + ".",
       "",
-      "Observed:",
-      "- " + k.companies + " companies scored",
-      "- " + k.new_rounds + " funding round(s) " + m.rounds_basis + (k.new_rounds_usd ? ", " + usd(k.new_rounds_usd) + " disclosed" : ""),
-      "- " + k.exec_roles + " executive role(s) " + m.roles_basis,
+      "- " + k.new_rounds + " funding round(s) this week" + (k.new_rounds_usd ? ", " + usd(k.new_rounds_usd) + " disclosed" : ""),
+      "- " + (k.exec_roles === null ? "new executive roles left out (job archive younger than 8 days)" : k.exec_roles + " new executive role(s)"),
       "- " + d.observed.tier_changes.length + " tier change(s)",
       "",
       "Inferred (not purchase intent):",
@@ -469,7 +479,8 @@ var AtlasReport = (function () {
     SCORE_KEYS: SCORE_KEYS, GTM_KEYS: GTM_KEYS, INFERRED_LABEL: INFERRED_LABEL, MIN_MOVERS: MIN_MOVERS, TABLE_ROWS: TABLE_ROWS,
     fromRelease: fromRelease, snapshot: snapshot, snapshotCells: snapshotCells, parseSnapshot: parseSnapshot,
     weeklyReportData: weeklyReportData, slidePlan: slidePlan, chartData: chartData, emailText: emailText,
-    comparisonLine: comparisonLine, usd: usd, dateLabel: dateLabel,
+    comparisonLine: comparisonLine, usd: usd, dateLabel: dateLabel, mondayOf: mondayOf, dmy: dmy, weekLabel: weekLabel, initials: initials,
+    CARDS_PER_SLIDE: CARDS_PER_SLIDE,
   };
 })();
 

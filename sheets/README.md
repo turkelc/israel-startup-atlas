@@ -51,20 +51,30 @@ The script also stores its own state as `STATE_*` properties (current batch id, 
 write the right function (or `Excluded`) in `reviewer_note` and Reject it. **Measure classification accuracy**
 then reports Active and Draft accuracy on the Overview.
 
-## Weekly report (Google Slides)
-Built from the approved release in the Release tab (checksum-verified), never from drafts.
+## Weekly report "Israel Startup Weekly" (Google Slides)
+An outward-facing deck. Scores, tier changes and the inferred GTM entries come from the approved release in the
+Release tab (checksum-verified, never drafts); the week's funding rounds and new postings come from the Atlas
+(`GET /api/digest/weekly`, the digest's data).
 
-- **Admin → Set up weekly report** (once): creates the Drive folder "Growth Signals weekly reports", a template
-  deck in it and the hidden tabs Report Baseline and Report Data. Restyle the template freely; keep each slide's
-  speaker note `layout:<name>`, the `{{tokens}}` and the `{{table}}` / `{{chart}}` boxes (the code puts a table
-  or chart of the same size there).
+- **Admin → Set up weekly report** (once, and once more after an update that changes the template version): creates
+  the Drive folder "Growth Signals weekly reports", a template deck in it and the hidden tabs Report Baseline and
+  Report Data. Restyle the template freely; keep each slide's speaker note `layout:<name>`, the `{{tokens}}` and the
+  `{{table}}` / `{{chart}}` / `{{kpis}}` / `{{cards}}` / `{{logo}}` boxes (the code puts content of the same size
+  there). A template of an older version is replaced (the old file stays in the folder).
 - **Build weekly report now**, or **Admin → Install weekly report trigger** (Mondays 09:00 Israel time): copies the
-  template to "Growth Signals weekly report YYYY-MM-DD", fills it, shares it read-only with anyone who has the
+  template to "Israel Startup Weekly – Week of DD/MM/YYYY", fills it, shares it read-only with anyone who has the
   link, writes `{url, date, batch_id}` to the `LATEST_REPORT` named range, replaces the baseline and emails the
   link to the script owner only.
-- Content: observed facts with sources (funding rounds, executive roles with job links, tier changes, top movers,
-  sector trends, data coverage) and, on separate slides labeled "Inferred, not purchase intent", companies that
-  entered Tier 1–2 of a GTM score with the facts behind it. The first report has no comparison and says so.
+- Slides, in order:
+  - cover: the Atlas logo, "Israel Startup Weekly", "Week of DD/MM/YYYY" (the Monday of the report's week);
+  - at a glance: funding rounds, disclosed funding, new executive roles;
+  - funding rounds, 4 cards a slide: logo (or an initials badge), name, the company's one-sentence summary from
+    the Atlas (empty when there is none), round, amount, investors, source link;
+  - new executive roles: postings first seen this week, classified with the release's rules, one row per title
+    with its places. Left out when the Atlas job archive is younger than 8 days;
+  - tier changes, top movers and "Possible fit" (labeled "Inferred, not purchase intent"): only when not empty;
+  - sector trends; a last slide "Data and methodology: <Atlas>/about".
+- No internal notes in the deck: no release id, scoring rules, job data date, coverage or method slide.
 - The Atlas `/signals` page links the latest deck through the web app's read-only `?view=report`.
 - Logic: `src/core/report.js` (tested); drawing: `src/app/report.js`.
 
@@ -90,7 +100,7 @@ A subscriber-facing weekly email, separate from the Slides report (which stays t
 - **Admin → Create digest forms** (once; re-running keeps the forms): creates the subscribe form (email + a
   required consent box) and the manage form (token + "Confirm my subscription" / "Unsubscribe"), their submit
   triggers, the Subscribers tab and a random `DIGEST_TOKEN_SECRET` in Script Properties. It shows the subscribe
-  form's link: set it in Vercel as `DIGEST_FORM_URL` to show "Get the weekly digest" on `/signals` (only there).
+  form's link: set it in Vercel as `DIGEST_FORM_URL` to show "Subscribe" on the home page, above the funding rounds list and as "Weekly digest" in the footer.
 - Subscribing writes a `pending` row and sends one confirmation email with a prefilled manage-form link.
   Limits: one confirmation per address per 24 hours, 20 a day; unconfirmed rows expire after 7 days. An address
   that is already subscribed gets no email. Confirming makes the row `active` and sends a welcome email.
