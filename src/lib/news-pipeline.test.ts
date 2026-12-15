@@ -133,15 +133,16 @@ test("workflow: quick and full modes, one at a time, full skipped when today's s
   assert.match(y, /select\(\.display_title \| startswith\(\\"Nightly full\\"\)\)/);
   assert.match(y, /TZ=Asia\/Jerusalem date \+%F/, "today is the Israeli day");
   assert.match(y, /permissions:\s*\n\s*actions: read\s*\n\s*contents: read/, "the workflow token can only read");
-  assert.match(y, /timeout-minutes: \$\{\{ inputs\.mode == 'quick' && 10 \|\| 35 \}\}/);
+  assert.match(y, /timeout-minutes: \$\{\{ inputs\.mode == 'quick' && 11 \|\| 32 \}\}/);
+  assert.match(y, /NIGHTLY_DEADLINE_MIN: \$\{\{ inputs\.mode == 'quick' && '9\.5' \|\| '30\.5' \}\}/, "the script stops 1.5 minutes before the timeout");
   assert.match(y, /npm run nightly -- "\$MODE"/);
   assert.ok(y.match(/if: steps\.gate\.outputs\.skip != 'true'/g)!.length >= 4, "checkout, node, install and the pipeline are all gated");
   // Billed minutes are at most the timeouts: 3 quick + 1 full + 1 skipped fallback a day.
-  assert.ok(30 * (3 * 10 + 35 + 1) <= 2000);
+  assert.ok(30 * (3 * 11 + 32 + 1) <= 1980);
   const n = fs.readFileSync("scripts/nightly.ts", "utf8");
   const quick = n.slice(n.indexOf('if (MODE === "quick")'), n.indexOf("} else {"));
   assert.deepEqual([...quick.matchAll(/step\("(\w+)"/g)].map((m) => m[1]), ["news", "extraction", "enrich", "verify"]);
-  const full = n.slice(n.indexOf("} else {"), n.indexOf('step("record"'));
+  const full = n.slice(n.indexOf("} else {"), n.indexOf('recordStep("record"'));
   assert.deepEqual([...full.matchAll(/step\("(\w+)"/g)].map((m) => m[1]), ["origin", "overrides", "logos", "websites", "history", "boards", "jobs", "quality"]);
 });
 

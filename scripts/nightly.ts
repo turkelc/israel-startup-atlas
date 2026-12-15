@@ -15,24 +15,63 @@ type StepRecord = { id: string; name: string; ok: boolean; seconds: number };
 const steps: StepRecord[] = [];
 const results: Record<string, unknown> = {};
 
-/** Runs one step; a failing step never stops the others. A step fails when it throws or returns status "error". */
-async function step(id: string, name: string, fn: () => Promise<unknown>) {
+// The run never outlives the workflow's timeout: NIGHTLY_DEADLINE_MIN (set by nightly.yml a little below the job's
+// timeout-minutes) is the time after which no step starts, and every step is cut at the deadline, so the run's
+// record (GET /api/health) is always written. A cut step is a failed step; the next run picks up its work.
+const START = Date.now();
+const DEADLINE = process.env.NIGHTLY_DEADLINE_MIN ? START + Number(process.env.NIGHTLY_DEADLINE_MIN) * 60_000 : null;
+const RECORD_RESERVE_MS = 30_000;
+
+class StepTimeout extends Error {}
+
+/**
+ * Runs one step; a failing step never stops the others. A step fails when it throws, returns status "error",
+ * or runs past its time (maxSeconds, and the run's deadline).
+ */
+async function step(id: string, name: string, fn: () => Promise<unknown>, maxSeconds?: number) {
   const t = Date.now();
   let ok = true;
+  const left = DEADLINE ? DEADLINE - RECORD_RESERVE_MS - t : Infinity;
+  const allowed = Math.min(maxSeconds ? maxSeconds * 1000 : Infinity, left);
+  if (allowed <= 0) {
+    console.log(`::warning::Nightly step skipped (no time left): ${name}`);
+    results[id] = { status: "timeout" };
+    steps.push({ id, name, ok: false, seconds: 0 });
+    return;
+  }
+  let timer: NodeJS.Timeout | undefined;
   try {
-    const r = await fn();
+    const work = fn();
+    work.catch(() => {}); // a step cut at its time may still fail later: never an unhandled rejection
+    const r = await (Number.isFinite(allowed)
+      ? Promise.race([work, new Promise((_, reject) => { timer = setTimeout(() => reject(new StepTimeout(`stopped after ${Math.round(allowed / 1000)}s`)), allowed); })])
+      : work);
     results[id] = r;
     ok = !(r && typeof r === "object" && (r as { status?: string }).status === "error");
     console.log(`${ok ? "✓" : "✗"} ${name} (${Math.round((Date.now() - t) / 1000)}s)`, r && typeof r === "object" ? JSON.stringify(r).slice(0, 200) : "");
   } catch (e) {
     ok = false;
+    if (e instanceof StepTimeout) results[id] = { status: "timeout" };
     console.log(`✗ ${name}: ${(e as Error).message}`);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   if (!ok) console.log(`::warning::Nightly step failed: ${name}`);
   steps.push({ id, name, ok, seconds: Math.round((Date.now() - t) / 1000) });
 }
 
 const MODE = process.argv[2] === "quick" || process.env.NIGHTLY_MODE === "quick" ? "quick" : "full";
+
+/** The run's record: never skipped for time. */
+async function recordStep(id: string, name: string, fn: () => Promise<unknown>) {
+  const t = Date.now();
+  try {
+    results[id] = await fn();
+    steps.push({ id, name, ok: true, seconds: Math.round((Date.now() - t) / 1000) });
+  } catch (e) {
+    console.log(`✗ ${name}: ${(e as Error).message}`);
+  }
+}
 
 (async () => {
   const { syncNewsFeeds } = await import("../src/lib/news-sync");
@@ -48,10 +87,12 @@ const MODE = process.argv[2] === "quick" || process.env.NIGHTLY_MODE === "quick"
 
   console.log(`Mode: ${MODE}`);
   if (MODE === "quick") {
-    await step("news", "news feeds", () => syncNewsFeeds());
-    await step("extraction", "deals from news", () => extractPendingSignals());
-    await step("enrich", "new companies: websites, logos, career boards", () => enrichPending(10));
-    await step("verify", "second-source check and investors (15 rounds)", () => verifyPendingRounds(15, () => {}));
+    await step("news", "news feeds", () => syncNewsFeeds(), 180);
+    await step("extraction", "deals from news", () => extractPendingSignals(), 180);
+    await step("enrich", "new companies: websites, logos, career boards", () => enrichPending(10), 120);
+    // No 90 s pauses here: when Google News throttles, the rest waits for the next run.
+    const verifyEnd = Math.min(Date.now() + 150_000, DEADLINE ? DEADLINE - RECORD_RESERVE_MS - 20_000 : Infinity);
+    await step("verify", "second-source check and investors (10 rounds)", () => verifyPendingRounds(10, () => {}, { pauses: false, deadline: verifyEnd }), 170);
   } else {
     await step("origin", "origin checks of new companies", async () => {
       const { verifyNewCompanyOrigins } = await import("../src/lib/origin-verify");
@@ -60,7 +101,7 @@ const MODE = process.argv[2] === "quick" || process.env.NIGHTLY_MODE === "quick"
     await step("overrides", "website corrections", () => applyWebsiteOverrides());
     await step("logos", "missing logos", () => backfillLogos());
     await step("websites", "unverified websites", () => retryWebsites(15));
-    await step("history", "funding history of new companies", () => historyPending(10));
+    await step("history", "funding history of new companies (at most 3)", () => historyPending(3));
     await step("boards", "career boards discovery", () => discoverIsraeliBoards());
     await step("jobs", "jobs", () => syncAllCompanyJobs());
     // Read-only. Reports failing checks as warnings in the Actions log and one sync_logs row; never fails the run.
@@ -82,7 +123,8 @@ const MODE = process.argv[2] === "quick" || process.env.NIGHTLY_MODE === "quick"
     });
   }
   // One row per run for GET /api/health and the morning check: every step's outcome and the news counts.
-  await step("record", "record the run", async () => {
+  // Runs after the deadline too (it is the reason for the reserve).
+  await recordStep("record", "record the run", async () => {
     const { db } = await import("../src/db");
     const { syncLogs } = await import("../src/db/schema");
     const { nightlyRecord } = await import("../src/lib/health");

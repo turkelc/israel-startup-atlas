@@ -6,7 +6,9 @@ name: Nightly update
 # GitHub's own schedule (13 to 19 hours late in December 2026) stays as a fallback for the full run only.
 # Runs never overlap (one concurrency group for both modes). A full run skips itself when a full run already
 # succeeded today (Israel time), unless started by hand with "force".
-# Billed minutes are capped by the timeouts: 90 quick runs x 10 + 30 full x 35 + 30 skipped fallbacks x 1 = 1,980 a month.
+# Billed minutes are capped by the timeouts: 90 quick runs x 11 + 30 full x 32 + 30 skipped fallbacks x 1 = 1,980 a month.
+# The script stops starting steps 1.5 minutes before the timeout (NIGHTLY_DEADLINE_MIN), so every run writes its
+# record for GET /api/health even when a step hangs.
 run-name: ${{ github.event_name == 'schedule' && 'Nightly full (schedule)' || format('Nightly {0}', inputs.mode) }}
 
 on:
@@ -35,7 +37,7 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.mode == 'quick' && 10 || 35 }}
+    timeout-minutes: ${{ inputs.mode == 'quick' && 11 || 32 }}
     env:
       MODE: ${{ inputs.mode || 'full' }}
     steps:
@@ -74,3 +76,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: gemini-3.5-flash-lite
           DISABLE_AUTO_SYNC: "1"
+          NIGHTLY_DEADLINE_MIN: ${{ inputs.mode == 'quick' && '9.5' || '30.5' }}
+          # Gemini spending limits (src/lib/gemini-budget.ts); repository variables override the defaults.
+          GEMINI_MONTHLY_USD: ${{ vars.GEMINI_MONTHLY_USD }}
+          GEMINI_GROUNDED_PER_DAY: ${{ vars.GEMINI_GROUNDED_PER_DAY }}
+          GEMINI_GROUNDED_QUERIES_PER_MONTH: ${{ vars.GEMINI_GROUNDED_QUERIES_PER_MONTH }}

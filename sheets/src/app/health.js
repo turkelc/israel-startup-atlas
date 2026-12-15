@@ -72,7 +72,7 @@ function morningHealthCheck() {
   var fresh = AtlasHealth.newHidden(items, reported);
   log_("health_check", problems.length ? "warning" : "ok", items.length, 0, problems.length ? problems.join(" | ") : "all good");
   if (!AtlasHealth.shouldMail(problems, fresh)) return;
-  var mail = AtlasHealth.mailText(problems, health, fresh);
+  var mail = AtlasHealth.mailText(problems, health, fresh, Date.now());
   if (sendOwnerMail_(mail.subject, mail.body)) {
     var slugs = reported.concat(fresh.map(function (i) { return i.slug; }));
     setState_("HEALTH_HIDDEN_REPORTED", JSON.stringify(slugs.slice(-300)));

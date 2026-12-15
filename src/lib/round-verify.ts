@@ -5,7 +5,9 @@
  * finds independent articles about the same round, extracts investors and missing fields, and
  * keeps only what is literally written in an article that matches the round:
  *
- *   sources:  Google News search around the round date  +  the company's own news/press pages
+ *   sources:  first without grounding: headlines already in the Atlas (news_signals), Google News search around
+ *             the round date, the company's own news/press pages. Only when none matches, and only for a round
+ *             added in the last 7 days with a disclosed amount: one grounded search (at most 5 a day, gemini-budget.ts)
  *   match:    the article names the company and, if the amount is known, states the same amount (±10%)
  *   extract:  Gemini (structured output) from the article text; heuristics without a key
  *   guard:    an investor is kept only if its name appears verbatim in that article
@@ -17,10 +19,10 @@ import { isRoundupSource, promoteAnnouncement } from "./roundup";
 import { XMLParser } from "fast-xml-parser";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { companies, fundingRounds, investors, roundInvestors, syncLogs } from "@/db/schema";
+import { companies, fundingRounds, investors, newsSignals, roundInvestors, syncLogs } from "@/db/schema";
 import { fetchArticleText } from "./deal-extractor";
 import { fetchHtml } from "./logo";
-import { geminiJson, geminiSearchJson, hasGemini, searchAvailable, GeminiQuotaError } from "./gemini";
+import { geminiJson, geminiSearchJson, hasGemini, searchAvailable } from "./gemini";
 import { domainOf, normalizeName, recomputeCompany } from "./ingest";
 import { slugify } from "./format";
 
@@ -57,9 +59,12 @@ async function newsFetch(url: string) {
   const wait = lastNewsRequest + 2500 - Date.now();
   if (wait > 0) await sleep(wait);
   lastNewsRequest = Date.now();
-  const res = await fetch(url, { cache: "no-store", headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36" } }).catch(() => null);
+  const res = await fetch(url, {
+    cache: "no-store", signal: AbortSignal.timeout(10_000),
+    headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36" },
+  }).catch(() => null);
   if (!res || res.status === 429 || res.status === 503 || res.status === 403) throw new NewsUnavailable(`Google News HTTP ${res?.status ?? "error"}`);
-  const text = await res.text();
+  const text = await res.text().catch(() => "");
   if (!/<rss|<channel/i.test(text)) throw new NewsUnavailable("Google News returned no feed");
   return text;
 }
@@ -67,7 +72,7 @@ async function newsFetch(url: string) {
 /** Google News article links redirect to the publisher; resolve them, or decode older-format ids. */
 async function resolveGoogleNews(link: string): Promise<string | null> {
   try {
-    const res = await fetch(link, { redirect: "follow", cache: "no-store", headers: { "User-Agent": "Mozilla/5.0" } });
+    const res = await fetch(link, { redirect: "follow", cache: "no-store", headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(8_000) });
     if (res.url && !/news\.google\.com/.test(res.url)) return res.url;
     const html = await res.text();
     const m = html.match(/data-n-au="([^"]+)"/) || html.match(/<a[^>]+href="(https?:\/\/(?!news\.google)[^"]+)"/);
@@ -151,8 +156,11 @@ const EXTRACT_SCHEMA = {
   required: ["about_this_round"],
 };
 
+/** Words that show an article names investors: only then is a model call worth its tokens. */
+export const INVESTOR_WORDS = /\b(led by|co-led|participation|participated|investors?|backed by|joined by|venture|capital|partners)\b/i;
+
 async function extract(article: Article, company: string, amountUsd: number | null, date: string): Promise<Extracted | null> {
-  if (hasGemini()) {
+  if (hasGemini() && INVESTOR_WORDS.test(article.text)) {
     const prompt = `Article text below. Question: does it report the funding round of "${company}" announced around ${date}${
       amountUsd ? ` (about $${Math.round(amountUsd / 1e6)}M)` : ""
     }? If yes, extract that round only: amount and valuation in millions of USD, round type, lead investors, and other participating investors.
@@ -160,13 +168,11 @@ Only list names that are written in the text. Do not include the company itself,
 
 ARTICLE:
 ${article.text.slice(0, 10000)}`;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        return await geminiJson<Extracted>(prompt, EXTRACT_SCHEMA);
-      } catch (e) {
-        if (e instanceof GeminiQuotaError && attempt === 0) await sleep(30000);
-        else break;
-      }
+    // One attempt, no waiting: a quota, credit, budget or timeout error falls back to the heuristics below.
+    try {
+      return await geminiJson<Extracted>(prompt, EXTRACT_SCHEMA, { step: "round_verify" });
+    } catch {
+      // fall through
     }
   }
   // Heuristic fallback: "led by X", "participation from A, B and C"
@@ -204,13 +210,32 @@ async function searchArticles(company: string, date: string, amountUsd: number |
     const ans = await geminiSearchJson<{ sources?: string[] }>(
       `Find news articles or press releases reporting the funding round of the Israeli company "${company}" announced around ${date}${
         amountUsd ? ` (about $${Math.round(amountUsd / 1e6)} million)` : ""
-      }. Return {"sources": ["article URL", ...]} with up to 4 URLs of articles that name the investors.`
+      }. Return {"sources": ["article URL", ...]} with up to 4 URLs of articles that name the investors.`,
+      "round_verify"
     );
     return (ans?.sources ?? []).filter((u) => /^https?:\/\//.test(u)).slice(0, 4).map((u) => ({ url: u, source: domainOf(u) }));
-  } catch (e) {
-    if (e instanceof GeminiQuotaError) return []; // no search quota: Google News path only
-    return [];
+  } catch {
+    return []; // a budget limit, quota or timeout: the grounding-free sources stand alone
   }
+}
+
+/** Grounding is spent only on a round added in the last 7 days with a disclosed amount. */
+export const GROUNDING_ROUND_DAYS = 7;
+export function groundingEligible(r: { createdAt: string | null; amountUsd: number | null }, now = new Date()) {
+  return Boolean(r.amountUsd && r.createdAt && now.getTime() - Date.parse(r.createdAt) <= GROUNDING_ROUND_DAYS * 86400000);
+}
+
+/**
+ * Headlines the Atlas already collected (news_signals) about the same round: another outlet's headline that names
+ * the company within the round's window. No request, no model call.
+ */
+export async function atlasNewsArticles(company: string, date: string, excludeUrl: string | null): Promise<{ url: string; source: string; text: string }[]> {
+  const from = addDays(date, -20), to = addDays(date, 30);
+  const rows = await db.select({ url: newsSignals.url, title: newsSignals.title, summary: newsSignals.summary, source: newsSignals.source, publishedAt: newsSignals.publishedAt }).from(newsSignals);
+  return rows
+    .filter((r) => r.url !== excludeUrl && r.publishedAt.slice(0, 10) >= from && r.publishedAt.slice(0, 10) <= to && mentions(`${r.title} ${r.summary ?? ""}`, company))
+    .slice(0, 6)
+    .map((r) => ({ url: r.url, source: r.source ?? domainOf(r.url), text: `${r.title}. ${r.summary ?? ""}` }));
 }
 
 export async function verifyRound(roundId: number) {
@@ -220,14 +245,22 @@ export async function verifyRound(roundId: number) {
   if (!company) return null;
   const now = new Date().toISOString();
 
+  // Grounding-free sources first; one grounded search only when none of them matches (see groundingEligible).
   const found: { url: string; source: string; text?: string }[] = [
-    ...(await searchArticles(company.name, round.announcedDate, round.amountUsd)),
+    ...(await atlasNewsArticles(company.name, round.announcedDate, round.sourceUrl)),
     ...(await newsArticles(company.name, round.announcedDate, round.amountUsd)),
     ...(await companyPressArticles(company.website)),
   ];
   const seen = new Set<string>([round.sourceUrl ?? ""]);
   const articles: Article[] = [];
-  for (const f of found) {
+  await matchArticles(found);
+  if (articles.length === 0 && groundingEligible(round)) {
+    const more = await searchArticles(company.name, round.announcedDate, round.amountUsd);
+    found.push(...more);
+    await matchArticles(more);
+  }
+  async function matchArticles(list: { url: string; source: string; text?: string }[]) {
+  for (const f of list) {
     if (seen.has(f.url)) continue;
     seen.add(f.url);
     // Full article when the link resolves to the publisher, otherwise the headline and summary
@@ -251,6 +284,7 @@ export async function verifyRound(roundId: number) {
     if (!ok) continue;
     articles.push({ url: f.url, source: f.source, text });
     if (articles.length >= 4) break;
+  }
   }
 
   // Investor name -> { lead?, urls }
@@ -325,7 +359,12 @@ export async function verifyRound(roundId: number) {
 }
 
 /** Verify rounds that were never verified; rounds without investors first. */
-export async function verifyPendingRounds(limit = 40, log: (s: string) => void = () => {}) {
+/**
+ * opts.pauses: wait 90 s when Google News throttles (long local runs); the scheduled runs pass false and leave the
+ * rest for the next run. opts.deadline: no new round is started after this time (ms since epoch).
+ */
+export async function verifyPendingRounds(limit = 40, log: (s: string) => void = () => {}, opts: { pauses?: boolean; deadline?: number } = {}) {
+  const maxPauses = opts.pauses === false ? 0 : 5;
   const retryBefore = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
   const pending = (await db.select().from(fundingRounds)).filter(
     (r) => !r.verifiedAt || (/no (matching )?article/.test(r.verifyStatus ?? "") && r.verifiedAt < retryBefore)
@@ -336,12 +375,18 @@ export async function verifyPendingRounds(limit = 40, log: (s: string) => void =
   let added = 0, verified = 0, pauses = 0;
   const emptyRun: number[] = [];
   const batch = pending.slice(0, limit);
+  let stopped: string | null = null;
   for (let i = 0; i < batch.length; i++) {
+    if (opts.deadline && Date.now() > opts.deadline) {
+      stopped = "time limit";
+      log("  time limit reached: the rest waits for the next run");
+      break;
+    }
     let r: Awaited<ReturnType<typeof verifyRound>> = null;
     try {
       r = await verifyRound(batch[i].id);
     } catch (e) {
-      if (e instanceof NewsUnavailable && pauses < 5) {
+      if (e instanceof NewsUnavailable && pauses < maxPauses) {
         pauses++;
         log(`  Google News is throttling requests: pausing 90s (${e.message})`);
         await sleep(90000);
@@ -349,6 +394,7 @@ export async function verifyPendingRounds(limit = 40, log: (s: string) => void =
         continue;
       }
       if (e instanceof NewsUnavailable) {
+        stopped = `Google News unavailable (${e.message})`;
         log("  Google News still unavailable: stopping this batch, unverified rounds stay pending");
         break;
       }
@@ -359,7 +405,7 @@ export async function verifyPendingRounds(limit = 40, log: (s: string) => void =
     // Several "no article found" in a row is that pattern: undo them, pause, and try again.
     if (r.status === "no article found") emptyRun.push(batch[i].id);
     else emptyRun.length = 0;
-    if (emptyRun.length >= 4 && pauses < 5) {
+    if (emptyRun.length >= 4 && pauses < maxPauses) {
       for (const id of emptyRun) await db.update(fundingRounds).set({ verifiedAt: null, verifyStatus: null }).where(eq(fundingRounds.id, id));
       pauses++;
       log(`  ${emptyRun.length} rounds in a row found nothing: probably throttled, pausing 90s and retrying them`);
@@ -376,10 +422,10 @@ export async function verifyPendingRounds(limit = 40, log: (s: string) => void =
     syncType: "round_verification",
     status: "success",
     itemsProcessed: verified,
-    message: `Verified ${verified}/${batch.length} rounds with a second source (${added} investor mentions).`,
+    message: `Verified ${verified}/${batch.length} rounds with a second source (${added} investor mentions).${stopped ? ` Stopped: ${stopped}.` : ""}`,
     createdAt: new Date().toISOString(),
   });
-  return { processed: batch.length, verified, left: Math.max(0, pending.length - batch.length) };
+  return { processed: batch.length, verified, left: Math.max(0, pending.length - batch.length), stopped };
 }
 
 export async function resetVerification(onlyWithoutInvestors = true) {
