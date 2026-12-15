@@ -37,13 +37,57 @@ test("operations scopes: exactly the approved list", () => {
   assert.ok(!manifest.oauthScopes.some((s) => /auth\/drive$|auth\/spreadsheets$|gmail|mail\.google/.test(s)), "no full Drive, Sheets or Gmail access");
 });
 
-test("email: MailApp in one function, only to the script's own user; no Gmail access", () => {
-  assert.equal((allOps.match(/MailApp\./g) || []).length, 1, "a single MailApp call");
+test("email: MailApp.sendEmail in two functions only: the owner, and one checked digest subscriber; no Gmail", () => {
+  assert.equal((allOps.match(/MailApp\.sendEmail\(/g) || []).length, 2, "two send calls");
+  assert.deepEqual([...new Set((allOps.match(/MailApp\.\w+/g) || []))].sort(), ["MailApp.getRemainingDailyQuota", "MailApp.sendEmail"]);
   const send = body("sendOwnerMail_");
-  assert.match(send, /MailApp\.sendEmail\(\{ to: owner,/);
+  assert.match(send, /var message = \{ to: owner,/);
   assert.match(send, /var owner = Session\.getEffectiveUser\(\)\.getEmail\(\);/);
-  assert.ok(!/\b(cc|bcc|replyTo)\b/.test(send), "no other recipients");
+  assert.match(send, /MailApp\.sendEmail\(message\)/);
+  const sub = body("sendSubscriberMail_");
+  assert.match(sub, /MailApp\.sendEmail\(\{ to: to,/);
+  assert.match(sub, /kind === "confirm" \? row\.status === S\.pending : \(kind === "welcome" \|\| kind === "digest"\) && row\.status === S\.active/,
+    "a confirmation only to a pending row, anything else only to a confirmed one");
+  assert.match(sub, /getRemainingDailyQuota\(\) <= AtlasDigest\.LIMITS\.quotaReserve\) return false/, "keeps the quota reserve");
+  assert.match(sub, /catch \(e\) \{\s*throw new Error\("sending to subscriber " \+ row\.subscriber_id \+ " failed"\)/, "errors carry the id, not the address");
+  assert.ok(!/\b(cc|bcc|replyTo)\b/.test(send + sub), "no other recipients");
   assert.ok(!/GmailApp|Gmail\./.test(allOps + allWeb), "no Gmail service anywhere");
+});
+
+test("digest: DIGEST_ENABLED is set to yes only by the confirmed Admin command; sending checks it", () => {
+  const setters = [...allOps.matchAll(/setProperty\("DIGEST_ENABLED", "(\w+)"\)/g)].map((m) => m[1]);
+  assert.deepEqual(setters.sort(), ["no", "no", "yes"]);
+  const uses = [...allOps.matchAll(/(\w+)\("DIGEST_ENABLED"/g)].map((m) => m[1]);
+  assert.equal(uses.length, (allOps.match(/"DIGEST_ENABLED"/g) || []).length, "always a direct call");
+  assert.deepEqual([...new Set(uses)].sort(), ["getProperty", "prop_", "setProperty"], "reads, and the three writes above");
+  const enable = body("enableDigestSending");
+  assert.match(enable, /ui\.alert\([\s\S]*ui\.ButtonSet\.YES_NO\);\s*if \(answer !== ui\.Button\.YES\) \{[^}]*return; \}\s*PropertiesService\.getScriptProperties\(\)\.setProperty\("DIGEST_ENABLED", "yes"\)/);
+  assert.match(body("createDigestForms"), /if \(props\.getProperty\("DIGEST_ENABLED"\) === null\) props\.setProperty\("DIGEST_ENABLED", "no"\)/);
+  assert.match(body("sendDigestBatch_"), /if \(prop_\("DIGEST_ENABLED", "no"\) !== "yes"\) return/);
+  assert.ok(!/setProperties\(|deleteAllProperties/.test(allOps), "no bulk property writes");
+  const menu = read(path.join(SRC, "app", "menu.js"));
+  assert.match(menu, /\.addItem\("Enable digest sending", "enableDigestSending"\)/);
+  assert.ok(!/enableDigestSending\(/.test(allOps.replace("function enableDigestSending(", "")), "never called from code");
+  assert.ok(!/newTrigger\("enableDigestSending"\)/.test(allOps));
+});
+
+test("digest: addresses stay in the Subscribers tab; the test digest goes to the owner only", () => {
+  const app = read(path.join(SRC, "app", "digest.js"));
+  const logs = [...app.matchAll(/(?:log_|console\.\w+)\(([^;]*)\);/g)].map((m) => m[1]);
+  assert.ok(logs.length >= 8);
+  logs.forEach((l) => {
+    const code = l.replace(/"(?:[^"\\]|\\.)*"/g, '""'); // variables only, not the words in messages
+    assert.ok(!/\.email\b|\bemail\b|\bto\b|\bsub\b/.test(code), "no address in a log line: " + l);
+  });
+  assert.ok(!/sendSubscriberMail_/.test(body("sendTestDigest")));
+  assert.match(body("sendTestDigest"), /sendOwnerMail_\("\[Test\] "/);
+  assert.ok(!/Subscribers|TABS\.subscribers|DIGEST_/.test(allWeb), "the public web app never reads the subscriber list");
+  // Form responses are deleted once handled, in both handlers.
+  ["onDigestSubscribe", "onDigestManage"].forEach((f) => assert.match(body(f), /deleteFormResponse_\(e\);/));
+  assert.match(body("deleteFormResponse_"), /e\.source\.deleteResponse\(e\.response\.getId\(\)\)/);
+  // The digest is only prepared after the report is built, and skipped without a new release.
+  assert.match(body("runWeeklyReport_"), /out\.digest = prepareWeeklyDigest_\(data, url\)/);
+  assert.match(body("prepareWeeklyDigest_"), /if \(!AtlasDigest\.shouldSend\(data\.meta\)\)[\s\S]*return false;/);
 });
 
 test("form handler writes only to Form Responses and the Review Queue, and changes no data", () => {

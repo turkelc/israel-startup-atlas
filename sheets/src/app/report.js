@@ -9,7 +9,8 @@
  * Each run (menu "Build weekly report now" or the Monday 09:00 trigger): verify the release, compare it with
  * last week's report baseline, copy the template, fill it, share it read-only with anyone who has the link,
  * write {url, date, batch_id} to the LATEST_REPORT named range (read by the public web app's ?view=report),
- * replace the baseline and email the link to the owner. Drive access is drive.file: only files this script
+ * replace the baseline and email the link to the owner. Then the weekly digest (app/digest.js) is prepared and,
+ * if sending is enabled, emailed to confirmed subscribers. Drive access is drive.file: only files this script
  * created.
  */
 var REPORT_TZ_ = "Asia/Jerusalem";
@@ -100,8 +101,14 @@ function runWeeklyReport_() {
     SpreadsheetApp.flush();
     sendOwnerMail_("Growth Signals weekly report " + reportDate, AtlasReport.emailText(data, url));
     out.url = url;
+    try {
+      out.digest = prepareWeeklyDigest_(data, url);
+    } catch (e) {
+      log_("digest_prepare", "error", null, 0, String(e && e.message ? e.message : e)); // the report itself is done
+    }
     return { rows: plan.length, details: url + " · " + AtlasReport.comparisonLine(data.meta) };
   });
+  if (out.digest) sendDigestSafely_(); // sends only while DIGEST_ENABLED is "yes"
   return out;
 }
 

@@ -17,6 +17,7 @@ var TABS = {
   formResponses: "Form Responses",
   reportBaseline: "Report Baseline",
   reportData: "Report Data",
+  subscribers: "Subscribers",
 };
 
 var DEFAULT_ATLAS_API_BASE = "https://israel-startup-atlas.vercel.app";
@@ -86,12 +87,39 @@ function toast_(msg) {
 }
 
 /**
- * The only email the project sends: to the owner of the script (the account that runs it), never to anyone
- * else. Used for the weekly report link and the data issue summaries. Returns false when no address is known.
+ * Email to the owner of the script (the account that runs it), never to anyone else: the weekly report link, data
+ * issue summaries, digest alerts and the test digest. Returns false when no address is known or the quota is used up.
+ * The only other sender is sendSubscriberMail_.
  */
-function sendOwnerMail_(subject, body) {
+function sendOwnerMail_(subject, body, htmlBody) {
   var owner = Session.getEffectiveUser().getEmail();
   if (!owner) { console.warn("owner email unknown: mail skipped"); return false; }
-  MailApp.sendEmail({ to: owner, subject: subject, body: body });
+  if (MailApp.getRemainingDailyQuota() < 1) { console.warn("daily mail quota used up: owner mail skipped"); return false; }
+  var message = { to: owner, subject: subject, body: body, name: MAIL_SENDER_NAME_ };
+  if (htmlBody) message.htmlBody = htmlBody;
+  MailApp.sendEmail(message);
+  return true;
+}
+
+var MAIL_SENDER_NAME_ = "Israel Startup Atlas";
+
+/**
+ * The only email to anyone other than the owner: one digest subscriber, by kind. A confirmation request goes only to
+ * a pending row, a welcome or a digest only to an active (confirmed) row. Keeps the daily quota reserve for the
+ * owner's alerts: returns false instead of sending when the quota is at the reserve. An error never carries the
+ * address (only the subscriber id).
+ */
+function sendSubscriberMail_(row, kind, content) {
+  var S = AtlasDigest.STATUS;
+  var allowed = kind === "confirm" ? row.status === S.pending : (kind === "welcome" || kind === "digest") && row.status === S.active;
+  if (!allowed) throw new Error("subscriber mail refused: " + kind + " for a " + row.status + " subscriber (" + row.subscriber_id + ")");
+  var to = AtlasDigest.normEmail(row.email);
+  if (!AtlasDigest.isEmail(to)) throw new Error("subscriber mail refused: no address for " + row.subscriber_id);
+  if (MailApp.getRemainingDailyQuota() <= AtlasDigest.LIMITS.quotaReserve) return false;
+  try {
+    MailApp.sendEmail({ to: to, subject: content.subject, body: content.text, htmlBody: content.html, name: MAIL_SENDER_NAME_ });
+  } catch (e) {
+    throw new Error("sending to subscriber " + row.subscriber_id + " failed"); // the original message may contain the address
+  }
   return true;
 }

@@ -8,7 +8,8 @@ The rules, review and release panel for Growth Signals. The code is bound to one
 sheets/
   src/appsscript.json   manifest (V8, Asia/Jerusalem, minimal scopes)
   src/core/*.js         shared logic, also run by the Atlas importer and the tests (Node)
-  src/app/*.js          Apps Script only: menu, setup, rules, processing, briefs, release, report, issues
+  src/app/*.js          Apps Script only: menu, setup, rules, processing, briefs, release, report, issues,
+                        digest
   test/*.test.cjs       node:test, run by `npm test`
   .clasp.json.example   copy to .clasp.json (gitignored) with the script id
   webapp/               public "Customize the scoring" web app, a separate project: webapp/README.md
@@ -83,3 +84,29 @@ Built from the approved release in the Release tab (checksum-verified), never fr
 
 Scopes added for these two features: `presentations`, `drive.file` (only files the script created),
 `forms`, `script.send_mail`, `userinfo.email`.
+
+## Weekly digest by email (double opt-in)
+- **Admin → Create digest forms** (once; re-running keeps the forms): creates the subscribe form (email + a
+  required consent box) and the manage form (token + "Confirm my subscription" / "Unsubscribe"), their submit
+  triggers, the Subscribers tab and a random `DIGEST_TOKEN_SECRET` in Script Properties. It shows the subscribe
+  form's link: set it in Vercel as `DIGEST_FORM_URL` to show "Get the weekly digest" on `/signals` (only there).
+- Subscribing writes a `pending` row and sends one confirmation email with a prefilled manage-form link.
+  Limits: one confirmation per address per 24 hours, 20 a day; unconfirmed rows expire after 7 days. An address
+  that is already subscribed gets no email. Confirming makes the row `active` and sends a welcome email.
+- Every weekly report run prepares the digest from the same data (observed rounds and executive roles with
+  sources; inferred fit labeled). **A week without a new release is skipped: no digest.** It is sent to `active`
+  rows, once per ISO week (`last_sent_week`), and only while the Script Property `DIGEST_ENABLED` is `yes`.
+  Only **Admin → Enable digest sending** sets it, after a Yes/No confirmation; **Disable digest sending** turns
+  it off. The code never turns it on by itself.
+- Quota: the personal Gmail daily limit (about 100). Sending keeps 10 in reserve for alerts to the owner. When
+  the quota runs out, the rest go out the next day at 09:00 Israel time (one-time `digestContinue` trigger) and
+  the owner gets "N sent, M left". A run near the 6-minute limit continues two minutes later. Unsent emails of a
+  week are dropped when the next week starts.
+- **Admin → Send test digest to me**: this week's digest (or one from the current release) to the owner only.
+- Privacy: addresses are only in the Subscribers tab (never in git, logs, the Atlas database or the public web
+  app). Form responses are deleted from the forms once handled. Unsubscribed and expired rows keep only
+  `sha256:<hash>` of the address. Tokens are HMACs of a random nonce; the tab holds the nonce and the token's
+  hash, never the token. Logs and alerts carry counts and subscriber ids only. Mail goes out only through
+  `sendOwnerMail_` (the owner) and `sendSubscriberMail_` (confirmation to a pending row, anything else to an
+  active one). No new scopes; the public web app is unchanged (`spreadsheets.readonly`).
+- Logic: `src/core/digest.js` (tested); forms, triggers and sending: `src/app/digest.js`.
