@@ -95,18 +95,20 @@ Release tab (checksum-verified, never drafts); the week's funding rounds and new
 Scopes added for these two features: `presentations`, `drive.file` (only files the script created),
 `forms`, `script.send_mail`, `userinfo.email`.
 
-## Nightly start and morning health check
-- **Admin → Install all triggers**: installs, Israel time, 03:00 `nightlyDispatch`, 07:00 `dailyRefresh`,
-  08:00 `morningHealthCheck` and Mondays 09:00 `weeklyReportTrigger` (each replaced if it was there).
-- `nightlyDispatch` starts the Atlas workflow `nightly.yml` on `main` (GitHub `workflow_dispatch`). It needs the Script
-  Property `GITHUB_DISPATCH_TOKEN`: a fine-grained GitHub token for this repository only, with **Actions: Read and
-  write** and nothing else, set by hand (never in code, the sheet or logs). A failed start mails the owner. GitHub's
-  own schedule stays as a fallback; the workflow skips itself when today's run already succeeded.
-- `morningHealthCheck` reads the Atlas `GET /api/health` (public data: step times, counts, hidden companies with the
-  article that named them) and the installed triggers. It mails the owner only when the last nightly run is older
-  than 26 hours, a step failed, a trigger or the token is missing, the 03:00 start failed, or a company was newly
-  hidden because its Israeli origin is not confirmed. A quiet morning sends nothing.
-- The weekly report email (owner only) ends with the list of companies still hidden for that reason.
+## Atlas update starts and morning health check
+- **Admin → Install all triggers**: installs, Israel time, `dispatchFull` 03:00, `dispatchQuick` 07:00, 13:00 and
+  19:00, `dailyRefresh` 07:00, `morningHealthCheck` 09:00 and `weeklyReportTrigger` Mondays 09:00 (each replaced).
+- `dispatchFull` / `dispatchQuick` start the Atlas workflow `nightly.yml` on `main` (GitHub `workflow_dispatch`, mode
+  `full` or `quick`). They need the Script Property `GITHUB_DISPATCH_TOKEN`: a fine-grained GitHub token for this
+  repository only, with **Actions: Read and write** and nothing else, set by hand (never in code, the sheet or logs).
+  A failed start mails the owner. GitHub's own schedule is a fallback for the full run only; runs never overlap, and a
+  full run skips itself when today's already succeeded.
+- `morningHealthCheck` reads the Atlas `GET /api/health` (public data: step times, counts, hidden new companies with
+  their public sources) and the installed triggers. It mails the owner only when the quick update has not succeeded
+  in 8 hours or the full one in 26, a step failed, a trigger or the token is missing, a start failed, or a company
+  was newly hidden (origin not confirmed, or reported by an Israeli outlet but shown to be foreign). A quiet morning
+  sends nothing. It runs at 09:00 so the 07:00 quick run has finished.
+- The weekly report email (owner only) ends with the lists of hidden new companies.
 - Logic: `src/core/health.js` (tested); triggers and requests: `src/app/health.js`. Whitelisted host added:
   `https://api.github.com/`.
 

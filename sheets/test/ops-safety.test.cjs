@@ -152,7 +152,9 @@ test("nightly start and health check: GitHub only through one dispatch call; the
   assert.equal((allOps.match(/api\.github\.com/g) || []).length, 1, "one GitHub URL, built in AtlasHealth.dispatchRequest");
   assert.equal((allOps.match(/GITHUB_DISPATCH_TOKEN"\)/g) || []).length, 3, "read in three places, never written");
   assert.ok(!/setProperty\("GITHUB_DISPATCH_TOKEN"/.test(allOps), "the owner sets the token by hand");
-  const dispatch = body("nightlyDispatch");
+  const dispatch = body("dispatchAtlasUpdate_");
+  assert.match(body("dispatchFull"), /dispatchAtlasUpdate_\("full"\)/);
+  assert.match(body("dispatchQuick"), /dispatchAtlasUpdate_\("quick"\)/);
   assert.match(dispatch, /UrlFetchApp\.fetch\(req\.url, req\.options\)/);
   for (const call of dispatch.match(/(log_|sendOwnerMail_|setState_)\([^;]*;/g) || []) {
     const code = call.replace(/"(?:[^"\\]|\\.)*"/g, '""'); // the words of a message may say "token"; its values may not
@@ -164,9 +166,11 @@ test("nightly start and health check: GitHub only through one dispatch call; the
   assert.match(body("morningHealthCheck"), /if \(!AtlasHealth\.shouldMail\(problems, fresh\)\) return;/, "a quiet morning sends nothing");
   assert.match(read(path.join(SRC, "app", "menu.js")), /\.addItem\("Install all triggers", "installAllTriggers"\)/);
   const install = body("installAllTriggers");
-  for (const f of ["installNightlyDispatchTrigger_", "installHealthCheckTrigger_", "installDailyTrigger", "installWeeklyReportTrigger"]) assert.ok(install.includes(f + "()"), f);
-  assert.match(body("installNightlyDispatchTrigger_"), /atHour\(3\)\.inTimezone\(HEALTH_TZ_\)/);
-  assert.match(body("installHealthCheckTrigger_"), /atHour\(8\)\.inTimezone\(HEALTH_TZ_\)/);
+  for (const f of ["installDispatchTriggers_", "installHealthCheckTrigger_", "installDailyTrigger", "installWeeklyReportTrigger"]) assert.ok(install.includes(f + "()"), f);
+  assert.match(body("installDispatchTriggers_"), /newTrigger\("dispatchFull"\)\.timeBased\(\)\.everyDays\(1\)\.atHour\(3\)\.inTimezone\(HEALTH_TZ_\)/);
+  assert.match(body("installDispatchTriggers_"), /QUICK_HOURS_\.forEach[\s\S]*newTrigger\("dispatchQuick"\)\.timeBased\(\)\.everyDays\(1\)\.atHour\(h\)\.inTimezone\(HEALTH_TZ_\)/);
+  assert.match(allOps, /var QUICK_HOURS_ = \[7, 13, 19\];/);
+  assert.match(body("installHealthCheckTrigger_"), /atHour\(9\)\.inTimezone\(HEALTH_TZ_\)/, "after the 07:00 quick run");
   assert.match(body("runWeeklyReport_"), /sendOwnerMail_\("Israel Startup Weekly: " \+ week, AtlasReport\.emailText\(data, url\) \+ AtlasHealth\.weeklyHiddenText\(fetchHealth_\(\)\)\)/,
     "the hidden list goes only into the owner's email, not the deck or the digest");
 });

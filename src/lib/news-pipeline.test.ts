@@ -41,9 +41,42 @@ test("the model sees the outlet; Israeli outlets' deals come back even when the 
   const line = headlineLine({ title: "ShopperAI raises $9 million to bring AI into physical supermarkets", summary: null, publishedAt: "2026-12-14T15:54:00.000Z", source: "CTech" }, 0);
   assert.equal(line, "0. [2026-12-14] [CTech] ShopperAI raises $9 million to bring AI into physical supermarkets");
   const p = PROMPT(line);
-  assert.match(p, /Israeli outlets \(CTech, Calcalist, Globes, Times of Israel/);
-  assert.match(p, /set israeli_evidence to null when the text does not state it/, "the company is then created hidden, never shown on a guess");
-  assert.match(p, /do not infer it from the outlet/, "the outlet is never evidence of origin");
+  assert.match(p, /Israeli outlets \(CTech, Calcalist, Globes, Geektime, Times of Israel, Haaretz, Ynet\)/);
+  assert.match(p, /set israeli_evidence to null when the text does not state it/);
+});
+
+test("trusted Israeli outlets: by the article's host, or by Google's publisher name only on a Google News link", async () => {
+  const { trustedIsraeliOutlet, isAggregatorLink } = await import("./outlets");
+  const gn = "https://news.google.com/rss/articles/CBMiZ0FV?oc=5";
+  assert.equal(trustedIsraeliOutlet("https://www.calcalistech.com/ctechnews/article/abc"), "CTech");
+  assert.equal(trustedIsraeliOutlet("https://en.globes.co.il/en/article-x"), "Globes");
+  assert.equal(trustedIsraeliOutlet("https://www.timesofisrael.com/x/"), "The Times of Israel");
+  assert.equal(trustedIsraeliOutlet("https://www.ynetnews.com/business/article/x"), "Ynet");
+  assert.equal(trustedIsraeliOutlet(gn, "CTech"), "CTech");
+  assert.equal(trustedIsraeliOutlet(gn, "The Times of Israel"), "The Times of Israel");
+  assert.equal(trustedIsraeliOutlet(gn, "Geektime"), "Geektime");
+  assert.equal(trustedIsraeliOutlet(gn, "Haaretz"), "Haaretz");
+  assert.equal(trustedIsraeliOutlet(gn, "TechCrunch"), null);
+  assert.equal(trustedIsraeliOutlet(gn, "The Jerusalem Post"), null, "not on the trusted list");
+  assert.equal(trustedIsraeliOutlet("https://techcrunch.com/x", "CTech"), null, "a foreign site is never trusted by a name");
+  assert.equal(trustedIsraeliOutlet("https://notcalcalistech.com/x"), null);
+  assert.ok(isAggregatorLink(gn) && !isAggregatorLink("https://www.calcalistech.com/x"));
+});
+
+test("new company visibility: stated Israeli link or trusted outlet → visible with evidence; otherwise hidden", async () => {
+  const { newCompanyVisibility } = await import("./news-extract");
+  const { NOT_ISRAELI_IN_SOURCE } = await import("./company-guards");
+  const gn = "https://news.google.com/rss/articles/CBMi?oc=5";
+  const shopper = { title: "ShopperAI raises $9 million to bring AI into physical supermarkets", summary: null, url: gn, source: "CTech" };
+  assert.deepEqual(newCompanyVisibility(null, shopper), { newCompanyHiddenReason: null, newCompanyIsraelEvidence: `Reported by CTech: ${gn}` });
+  assert.deepEqual(newCompanyVisibility(null, { ...shopper, source: "TechCrunch" }), { newCompanyHiddenReason: NOT_ISRAELI_IN_SOURCE, newCompanyIsraelEvidence: null });
+  const stated = { title: "Tel Aviv-based Acme raises $5M", summary: null, url: "https://techcrunch.com/acme", source: "TechCrunch" };
+  assert.deepEqual(newCompanyVisibility("Tel Aviv-based", stated),
+    { newCompanyHiddenReason: null, newCompanyIsraelEvidence: 'Source says "Tel Aviv-based": https://techcrunch.com/acme' });
+  assert.equal(newCompanyVisibility("Israeli startup", stated).newCompanyHiddenReason, NOT_ISRAELI_IN_SOURCE, "evidence not in the text: not trusted");
+  const tat = { title: "TAT Technologies to acquire U.S. aircraft maintenance business for $264 million - CTech", summary: null, url: gn, source: "CTech" };
+  assert.equal(newCompanyVisibility(null, tat, "acquisition").newCompanyHiddenReason, NOT_ISRAELI_IN_SOURCE, "an acquired company needs its own evidence");
+  assert.equal(newCompanyVisibility(null, shopper, "ipo").newCompanyHiddenReason, null, "an IPO reported by CTech is vouched for");
 });
 
 test("origin evidence: an Israeli origin stated next to the name, on the page itself", async () => {
@@ -64,9 +97,22 @@ test("origin evidence: an Israeli origin stated next to the name, on the page it
   assert.equal(O.originEvidenceProblem("ShopperAI", "opened an office in Tel Aviv", url, text), "the quote does not state an Israeli origin");
 });
 
+test("foreign evidence: a base outside Israel next to the name, with no Israeli link around it", async () => {
+  const O = await import("./origin-verify");
+  const url = "https://uk.example/shopco";
+  const page = (html: string) => O.pageText(`<p>${html}</p>`);
+  assert.equal(O.foreignEvidenceProblem("ShopCo", "London-based ShopCo", url, page("London-based ShopCo raised $9 million from UK funds.")), null);
+  assert.equal(O.foreignEvidenceProblem("ShopCo", "London-based ShopCo", url, page("London-based ShopCo, founded by Israeli entrepreneurs, raised $9 million.")),
+    "the page links the company to Israel", "Israeli founders: not foreign");
+  assert.equal(O.foreignEvidenceProblem("ShopCo", "London-based ShopCo", url, page("London-based ShopCo runs its R&D in Tel Aviv.")), "the page links the company to Israel");
+  assert.equal(O.foreignEvidenceProblem("ShopCo", "Tel Aviv-based ShopCo", url, page("Tel Aviv-based ShopCo")), "the quote does not state a base outside Israel");
+  assert.equal(O.foreignEvidenceProblem("ShopCo", "Paris-based ShopCo", url, page("London-based ShopCo")), "the quote is not on the page");
+  assert.equal(O.foreignEvidenceProblem("ShopCo", "London-based ShopCo", "https://news.google.com/rss/articles/x", page("London-based ShopCo")), "no direct source URL");
+  assert.equal(O.MAX_SEARCHES_PER_RUN, 10, "origin and foreign checks share 10 searches per full run");
+});
+
 test("origin search: at most twice per company, a week apart, within 45 days; at most 8 a night", async () => {
   const O = await import("./origin-verify");
-  assert.equal(O.MAX_SEARCHES_PER_RUN, 8);
   const now = Date.parse("2026-12-15T03:00:00Z");
   assert.ok(O.dueForCheck("2026-12-14T03:00:00Z", null, now));
   assert.ok(!O.dueForCheck(null, null, now), "no creation date: older than this feature, not searched");
@@ -76,13 +122,35 @@ test("origin search: at most twice per company, a week apart, within 45 days; at
   assert.ok(!O.dueForCheck("2026-12-01T00:00:00Z", { checks: 2, last: "2026-12-01T00:00:00Z" }, now), "two searches are enough");
 });
 
-test("nightly workflow: one run at a time, skipped when today's run already succeeded, forceable", () => {
+test("workflow: quick and full modes, one at a time, full skipped when today's succeeded, minutes capped", () => {
   const y = fs.readFileSync(".github/workflows/nightly.yml", "utf8");
-  assert.match(y, /concurrency:\s*\n\s*group: nightly-update\s*\n\s*cancel-in-progress: false/);
-  assert.match(y, /workflow_dispatch:\s*\n\s*inputs:\s*\n\s*force:/);
+  assert.match(y, /concurrency:\s*\n\s*group: nightly-update\s*\n\s*cancel-in-progress: false/, "one group for both modes");
+  assert.match(y, /mode:[\s\S]*type: choice\s*\n\s*options: \[full, quick\]/);
+  assert.match(y, /run-name: \$\{\{ github\.event_name == 'schedule' && 'Nightly full \(schedule\)' \|\| format\('Nightly \{0\}', inputs\.mode\) \}\}/);
+  assert.match(y, /MODE: \$\{\{ inputs\.mode \|\| 'full' \}\}/, "the schedule runs full");
   assert.match(y, /cron: "17 1 \* \* \*"/, "GitHub's schedule stays as the fallback");
+  assert.match(y, /if \[ "\$MODE" != "full" \] \|\| \[ "\$FORCE" = "true" \]; then echo "skip=false"/, "only a full run can be skipped");
+  assert.match(y, /select\(\.display_title \| startswith\(\\"Nightly full\\"\)\)/);
   assert.match(y, /TZ=Asia\/Jerusalem date \+%F/, "today is the Israeli day");
-  assert.match(y, /-f status=success -f created=">=\$since"/);
   assert.match(y, /permissions:\s*\n\s*actions: read\s*\n\s*contents: read/, "the workflow token can only read");
+  assert.match(y, /timeout-minutes: \$\{\{ inputs\.mode == 'quick' && 10 \|\| 35 \}\}/);
+  assert.match(y, /npm run nightly -- "\$MODE"/);
   assert.ok(y.match(/if: steps\.gate\.outputs\.skip != 'true'/g)!.length >= 4, "checkout, node, install and the pipeline are all gated");
+  // Billed minutes are at most the timeouts: 3 quick + 1 full + 1 skipped fallback a day.
+  assert.ok(30 * (3 * 10 + 35 + 1) <= 2000);
+  const n = fs.readFileSync("scripts/nightly.ts", "utf8");
+  const quick = n.slice(n.indexOf('if (MODE === "quick")'), n.indexOf("} else {"));
+  assert.deepEqual([...quick.matchAll(/step\("(\w+)"/g)].map((m) => m[1]), ["news", "extraction", "enrich", "verify"]);
+  const full = n.slice(n.indexOf("} else {"), n.indexOf('step("record"'));
+  assert.deepEqual([...full.matchAll(/step\("(\w+)"/g)].map((m) => m[1]), ["origin", "overrides", "logos", "websites", "history", "boards", "jobs", "quality"]);
+});
+
+test("a website check keeps the news evidence and replaces only an earlier site's", async () => {
+  const { evidenceAfterSiteCheck } = await import("./enrich");
+  assert.equal(evidenceAfterSiteCheck("Reported by CTech: https://news.google.com/x", null), "Reported by CTech: https://news.google.com/x",
+    "found on a quick run: ShopperAI's evidence was wiped by the website step");
+  assert.equal(evidenceAfterSiteCheck('Source says "Tel Aviv-based": https://a.example', "Israel on homepage"), 'Source says "Tel Aviv-based": https://a.example');
+  assert.equal(evidenceAfterSiteCheck('Israeli origin: "x" (https://a.example)', null), 'Israeli origin: "x" (https://a.example)');
+  assert.equal(evidenceAfterSiteCheck("Tel Aviv on /contact", "Israel on homepage"), "Israel on homepage");
+  assert.equal(evidenceAfterSiteCheck(null, null), null);
 });

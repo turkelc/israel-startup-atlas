@@ -1,14 +1,14 @@
 /**
- * GET /api/health: the state of the nightly pipeline, for the operations sheet's morning check.
- * Read-only and public data only: step names, times and counts, plus the new companies hidden until their Israeli
- * origin is confirmed (their names and the public article that named them). No error texts, keys, settings or emails.
- * scripts/nightly.ts writes one "nightly" row in sync_logs per run (nightlyRecord); a run that never finished
- * writes none, and the check sees a stale last run.
+ * GET /api/health: the state of the Atlas update, for the operations sheet's morning check.
+ * Read-only and public data only: step names, times and counts, plus the hidden new companies (their names, the
+ * public article that named them and, for a foreign one, the public page that shows it). No error texts, keys,
+ * settings or emails. scripts/nightly.ts writes one "nightly_quick" or "nightly_full" row in sync_logs per run
+ * (nightlyRecord); a run that never finished writes none, and the check sees a stale last run.
  */
 import { desc, eq, like } from "drizzle-orm";
 import { db } from "@/db";
 import { companies, syncLogs } from "@/db/schema";
-import { hiddenOriginList } from "./origin-verify";
+import { hiddenNewCompanies } from "./origin-verify";
 
 export const HEALTH_SCHEMA_VERSION = 1;
 
@@ -22,6 +22,7 @@ export interface NightlyRecord {
   events: number | null;
   new_companies: number | null;
   origin_confirmed: number | null;
+  foreign_hidden: number | null;
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -37,6 +38,7 @@ export function nightlyRecord(steps: StepOutcome[], results: Record<string, unkn
     events: num(r("extraction").events),
     new_companies: num(r("extraction").created),
     origin_confirmed: num(r("origin").confirmed),
+    foreign_hidden: num(r("origin").foreign),
   };
 }
 
@@ -60,34 +62,43 @@ export function stepHistory(runs: { createdAt: string; record: NightlyRecord }[]
   }));
 }
 
-export async function buildHealth(now = new Date()) {
-  const rows = await db.select().from(syncLogs).where(eq(syncLogs.syncType, "nightly")).orderBy(desc(syncLogs.id)).limit(30);
-  const runs = rows.map((r) => ({ createdAt: r.createdAt, status: r.status, record: parseRecord(r.message) }))
-    .filter((r): r is { createdAt: string; status: string; record: NightlyRecord } => r.record !== null);
+type Run = { createdAt: string; record: NightlyRecord };
+
+/** One mode's runs, newest first: the last run, the last fully successful one, its failed steps and counts. */
+export function runSummary(runs: Run[], now: Date) {
   const last = runs[0] ?? null;
   const lastSuccess = runs.find((r) => r.record.failed.length === 0) ?? null;
-  const pending = await db.select({ id: companies.id }).from(companies).where(like(companies.hiddenReason, "pending review:%"));
-  const origin = await hiddenOriginList(25);
   const hours = (iso: string | null) => (iso ? Math.round(((now.getTime() - new Date(iso).getTime()) / 3600000) * 10) / 10 : null);
+  const r = last?.record;
+  return {
+    last_run_at: last?.createdAt ?? null,
+    hours_since_last_run: hours(last?.createdAt ?? null),
+    last_success_at: lastSuccess?.createdAt ?? null,
+    hours_since_last_success: hours(lastSuccess?.createdAt ?? null),
+    failed_steps: r?.failed ?? [],
+    headlines: r?.headlines ?? null,
+    candidates: r?.candidates ?? null,
+    events: r?.events ?? null,
+    new_companies: r?.new_companies ?? null,
+    origin_confirmed: r?.origin_confirmed ?? null,
+    foreign_hidden: r?.foreign_hidden ?? null,
+  };
+}
+
+async function runsOf(mode: "quick" | "full"): Promise<Run[]> {
+  const rows = await db.select().from(syncLogs).where(eq(syncLogs.syncType, `nightly_${mode}`)).orderBy(desc(syncLogs.id)).limit(30);
+  return rows.map((r) => ({ createdAt: r.createdAt, record: parseRecord(r.message) })).filter((r): r is Run => r.record !== null);
+}
+
+export async function buildHealth(now = new Date()) {
+  const quick = await runsOf("quick");
+  const full = await runsOf("full");
+  const pending = await db.select({ id: companies.id }).from(companies).where(like(companies.hiddenReason, "pending review:%"));
   return {
     schema_version: HEALTH_SCHEMA_VERSION,
     generated_at: now.toISOString(),
-    nightly: {
-      last_run_at: last?.createdAt ?? null,
-      hours_since_last_run: hours(last?.createdAt ?? null),
-      last_success_at: lastSuccess?.createdAt ?? null,
-      hours_since_last_success: hours(lastSuccess?.createdAt ?? null),
-      failed_steps: last?.record.failed ?? [],
-      headlines: last?.record.headlines ?? null,
-      candidates: last?.record.candidates ?? null,
-      events: last?.record.events ?? null,
-      new_companies: last?.record.new_companies ?? null,
-      origin_confirmed: last?.record.origin_confirmed ?? null,
-    },
-    steps: stepHistory(runs),
-    hidden_review: {
-      pending_count: pending.length,
-      origin_not_confirmed: origin,
-    },
+    runs: { quick: runSummary(quick, now), full: runSummary(full, now) },
+    steps: [...stepHistory(quick), ...stepHistory(full)],
+    hidden_review: { pending_count: pending.length, ...(await hiddenNewCompanies(25)) },
   };
 }
