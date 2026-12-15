@@ -10,6 +10,9 @@
 | `check.sql` | Read-only: checks after the cleanup. |
 | `onfire.sql` | Approved by Cem on 15 Dec 2026. Run it after the merge, together with `cleanup.sql`. |
 | `total-suspects.sql` | Read-only: rounds that may be a total stored as a round (the OnFire pattern). Lists only. |
+| `sources-before.sql` | Read-only: roundup articles, and every round whose main source `sources.sql` changes (old and new). |
+| `sources.sql` | A roundup list stops being a round's main source when the round has an announcement article. |
+| `sources-check.sql` | Read-only: checks after `sources.sql`. |
 
 ## Production preview (15 Dec 2026)
 - **Round pairs at most 14 days apart:**
@@ -35,7 +38,7 @@ Examples from the local snapshot, which has 43 of them:
 
 So the cleanup deletes only career-page postings that have the same company, title, place and link (step C). ATS postings are never deleted. The release QA rule was narrowed the same way: one link with several places or several titles is not a duplicate.
 
-## OnFire (#728 "Seed $20M", #964 "Series A $14M"): not in the cleanup
+## OnFire (#728 "Seed $20M", #964 "Series A $14M"): `onfire.sql`
 The source was checked. TechCrunch (27 Oct 2025) writes "coming out of stealth with $20 million in funding". It adds: "This includes a fresh $14 million Series A co-led by … Grove Ventures and TLV Partners". It says IN Venture and LeumiTech 77 "also participated".
 - **#728 is not a seed round.** It is the company's total, stored as a round.
 - **#964 is the real round.**
@@ -64,9 +67,40 @@ turso db shell israel-startup-atlas < data/migrations/2026-12-15-dedupe/before.s
 # 2. Cleanup
 turso db shell israel-startup-atlas < data/migrations/2026-12-15-dedupe/cleanup.sql
 
-# 3. Check
+# 3. OnFire (approved)
+turso db shell israel-startup-atlas < data/migrations/2026-12-15-dedupe/onfire.sql
+
+# 4. Check
 turso db shell israel-startup-atlas < data/migrations/2026-12-15-dedupe/check.sql
+
+# 5. Main sources: preview (keep this output), change, check
+turso db shell israel-startup-atlas < data/migrations/2026-12-15-dedupe/sources-before.sql > sources-before.txt
+turso db shell israel-startup-atlas < data/migrations/2026-12-15-dedupe/sources.sql
+turso db shell israel-startup-atlas < data/migrations/2026-12-15-dedupe/sources-check.sql
 ```
+
+Step 5 comes after the cleanup, so that Apptor's #453 already has #966's article among its sources.
+`dedupe-before.txt` and `sources-before.txt` hold production data. Keep them outside the repository, or delete
+them once read.
+
+### Main sources (step 5)
+CTech's "Full list of Israeli high-tech funding rounds in 2026" (`rq8lzbs4c`) is the seed source of the 2026 rounds.
+It is a roundup list, not the announcement. It is the main source of 238 rounds of 221 companies in the local
+snapshot. `sources.sql` changes only rounds that also have an article of their own among their other sources (174 locally):
+- That article becomes the main source.
+- The list moves to the end of `verify_sources`.
+- Nothing is deleted.
+
+Rounds sourced only by the list stay as they are (64 locally). The site labels their link "CTech 2026 funding list";
+exits from `rkzb4e24bl` read "CTech 2026 exits list". Any other article cited by 3+ companies appears in
+`sources-before.sql` for review and is not changed.
+
+Expected `sources-check.sql` results:
+- `promote_left` is 0.
+- `rounds_citing_list` is the same number as in `sources-before.sql`.
+- `no_main_source` is 0, and `promoted_source_twice` is 0.
+- `roundup_only` is the funding list's `roundup_only` from `sources-before.sql`.
+- `apptor_453` has #966's article as its main source, with the list in `verify_sources`.
 
 `dedupe-before.txt` and `dedupe-preview.txt` hold production data. They are written to the repository root: keep
 them outside the repository, or delete them once read. `dedupe-preview.txt` is in `.gitignore`.
@@ -102,3 +136,11 @@ The checks passed:
 - No outer spaces remain.
 - The Corephotonics duplicate is gone.
 - OnFire has one round: Series A, with a reported total of $20M.
+
+`sources.sql` ran twice on that copy after the cleanup and `onfire.sql`. The second run changed nothing.
+- 174 rounds changed, and only `funding_rounds` rows differed.
+- `sources-check.sql`: `promote_left` 0; `rounds_citing_list` 238 before and after; `no_main_source` 0;
+  `promoted_source_twice` 0; `roundup_only` 64.
+
+`total-suspects.sql` (fixed after its first production run): a combined round ranks by its highest stage, so
+"Pre-Seed + Seed" no longer looks earlier than "Seed" (Apptor was a false alarm). OnFire #728/#964 was found in production.

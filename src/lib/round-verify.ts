@@ -13,6 +13,7 @@
  * Results: round_investors.source_count / source_urls per investor, and
  * funding_rounds.verify_status / verify_sources / verified_at per round.
  */
+import { isRoundupSource, promoteAnnouncement } from "./roundup";
 import { XMLParser } from "fast-xml-parser";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
@@ -304,6 +305,9 @@ export async function verifyRound(roundId: number) {
   }
 
   const status = used.length === 0 ? (found.length ? "no matching article" : "no article found") : `${used.length + 1} sources`;
+  // A roundup (list article) as main source gives way to the announcement article found here; it stays a source.
+  const sharing = round.sourceUrl ? new Set((await db.select({ c: fundingRounds.companyId }).from(fundingRounds).where(eq(fundingRounds.sourceUrl, round.sourceUrl))).map((x) => x.c)).size : 0;
+  const primary = promoteAnnouncement(round.sourceUrl, used, (u) => (u === round.sourceUrl ? isRoundupSource(u, sharing) : isRoundupSource(u)));
   await db
     .update(fundingRounds)
     .set({
@@ -311,7 +315,8 @@ export async function verifyRound(roundId: number) {
       postMoneyValuationUsd: valuation,
       roundType,
       verifyStatus: status,
-      verifySources: JSON.stringify(used),
+      sourceUrl: primary.sourceUrl,
+      verifySources: JSON.stringify(primary.others),
       verifiedAt: now,
     })
     .where(eq(fundingRounds.id, round.id));

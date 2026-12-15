@@ -9,8 +9,9 @@ WITH r AS (
       WHEN lower(f.round_type) LIKE '%series f%' THEN 8 WHEN lower(f.round_type) LIKE '%series e%' THEN 7
       WHEN lower(f.round_type) LIKE '%series d%' THEN 6 WHEN lower(f.round_type) LIKE '%series c%' THEN 5
       WHEN lower(f.round_type) LIKE '%series b%' THEN 4 WHEN lower(f.round_type) LIKE '%series a%' THEN 3
-      WHEN lower(f.round_type) LIKE '%seed%' AND lower(f.round_type) NOT LIKE 'pre%seed' THEN 2
-      WHEN lower(f.round_type) LIKE 'pre%seed' THEN 1
+      -- A combined round ranks by its highest stage: "Pre-Seed + Seed" is Seed, a bare "Pre-Seed" is Pre-Seed.
+      WHEN replace(replace(replace(lower(f.round_type), 'pre-seed', ''), 'pre seed', ''), 'preseed', '') LIKE '%seed%' THEN 2
+      WHEN lower(f.round_type) LIKE '%pre%seed%' THEN 1
     END AS stage
   FROM funding_rounds f JOIN companies c ON c.id = f.company_id
 )

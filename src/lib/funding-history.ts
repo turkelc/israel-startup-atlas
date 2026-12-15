@@ -147,9 +147,10 @@ ${TOTAL_IS_NOT_A_ROUND}`
     if (result.status === "inserted") added++;
     else if (result.status === "merged") merged++;
 
-    // The round was confirmed in its own article: no need for the second-source step to look again
+    // A new round was confirmed in its own article: no need for the second-source step to look again.
+    // (A merged round keeps its own sources: the article may now be its main source, with a roundup beside it.)
     const rows = await db.select().from(fundingRounds).where(eq(fundingRounds.companyId, c.id));
-    const row = rows.find((x) => x.sourceUrl === sourceUrl);
+    const row = result.status === "inserted" ? rows.find((x) => x.sourceUrl === sourceUrl) : undefined;
     if (row && !row.verifiedAt) {
       await db.update(fundingRounds).set({ verifiedAt: now, verifyStatus: "confirmed in source", verifySources: JSON.stringify([sourceUrl]) }).where(eq(fundingRounds.id, row.id));
     }

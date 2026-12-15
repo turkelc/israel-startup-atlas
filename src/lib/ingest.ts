@@ -8,6 +8,7 @@
  * from events by recomputeCompany(), so a figure is never detached from its source.
  */
 export { investorKey, investorDisplayName, INVESTOR_DISPLAY_NAMES, classifyInvestor, aliasKey } from "./investor-key";
+import { isRoundupSource, promoteAnnouncement } from "./roundup";
 import { normalizeRoundType, normRoundType, sameRoundKind, withReportedAs } from "./round-type";
 import { combinedStages, roundLabel as reportLabel, sameRound } from "./round-dedupe";
 export { normalizeRoundType, normRoundType, sameRoundKind } from "./round-type";
@@ -184,6 +185,12 @@ export async function ingestEvent(e: DealEvent): Promise<IngestResult> {
   return e.kind === "acquisition" || e.kind === "ipo" ? ingestExit(e) : ingestRound(e);
 }
 
+/** How many different companies have a round with this source (a roundup covers many). */
+async function companiesCiting(url: string): Promise<number> {
+  const rows = await db.select({ c: fundingRounds.companyId }).from(fundingRounds).where(eq(fundingRounds.sourceUrl, url));
+  return new Set(rows.map((r) => r.c)).size;
+}
+
 async function ingestRound(e: DealEvent): Promise<IngestResult> {
   const { company, created } = await resolveCompany({
     name: e.companyName,
@@ -209,6 +216,9 @@ async function ingestRound(e: DealEvent): Promise<IngestResult> {
     const wholeIncoming = !!combinedStages(e.roundType) && !combinedStages(dup.roundType);
     const sources = safeSources(dup.verifySources);
     if (e.sourceUrl && e.sourceUrl !== dup.sourceUrl && !sources.includes(e.sourceUrl)) sources.push(e.sourceUrl);
+    // A roundup (list article) is not the round's main source once an announcement article reports it: see roundup.ts.
+    const mainIsRoundup = !!dup.sourceUrl && isRoundupSource(dup.sourceUrl, await companiesCiting(dup.sourceUrl));
+    const primary = promoteAnnouncement(dup.sourceUrl ?? e.sourceUrl, sources, (u) => (u === dup.sourceUrl ? mainIsRoundup : isRoundupSource(u)));
     const differs = reportLabel(dup) !== reportLabel(incoming);
     const note = differs ? `Also reported as ${reportLabel(wholeIncoming ? dup : incoming)} (${wholeIncoming ? dup.sourceUrl ?? "" : e.sourceUrl})` : null;
     await db
@@ -218,8 +228,8 @@ async function ingestRound(e: DealEvent): Promise<IngestResult> {
         postMoneyValuationUsd: dup.postMoneyValuationUsd ?? e.postMoneyValuationUsd ?? null,
         reportedTotalUsd: dup.reportedTotalUsd ?? e.reportedTotalUsd ?? null,
         roundType: wholeIncoming || (dup.roundType === "Undisclosed" && e.roundType) ? normRoundType(e.roundType) : dup.roundType,
-        sourceUrl: dup.sourceUrl ?? e.sourceUrl,
-        verifySources: JSON.stringify(sources),
+        sourceUrl: primary.sourceUrl,
+        verifySources: JSON.stringify(primary.others),
         notes: addNote(dup.notes ?? e.notes ?? null, note),
       })
       .where(eq(fundingRounds.id, dup.id));
