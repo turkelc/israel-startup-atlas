@@ -165,7 +165,7 @@ var AtlasReport = (function () {
     }).map(function (e) {
       var f = e.facts || {};
       return { company: ref(byId[e.company_id], base), event_id: e.event_id, title: f.title || "", level: f.level || "", area: f.area || "",
-        sources: (e.source_urls || []).filter(Boolean) };
+        locations: Array.isArray(f.locations) ? f.locations : [], sources: (e.source_urls || []).filter(Boolean) };
     }).sort(function (a, b) { return byName(a.company, b.company) || (a.title < b.title ? -1 : 1); });
 
     // Tier changes per GTM score (a company new to the population counts as "not in last report").
@@ -238,7 +238,9 @@ var AtlasReport = (function () {
       var o = cur[s];
       o.prev = first ? null : before[s] ? { companies: before[s].companies, avg_growth: before[s].avg_growth, tier12: before[s].tier12, funding_usd: before[s].funding_usd } : { companies: 0, avg_growth: null, tier12: 0, funding_usd: 0 };
       return o;
-    }).sort(function (a, b) { return b.companies - a.companies || (a.sector < b.sector ? -1 : 1); });
+    }).sort(function (a, b) {
+      return (a.sector === "Other") - (b.sector === "Other") || b.companies - a.companies || (a.sector < b.sector ? -1 : 1); // "Other" last
+    });
 
     // Data coverage: how each company's hiring data was read.
     var covNow = {}, covPrev = {};
@@ -362,28 +364,31 @@ var AtlasReport = (function () {
       table: { header: ["Company", "Round", "Amount", "Date", "Investors", "Source"], rows: c1.rows, more: c1.more, empty: "No funding rounds " + m.rounds_basis + "." } });
 
     var er = o.exec_roles.map(function (r) {
-      return [cellLink(r.company.name, r.company.url), r.title, r.level || "–", r.area || "–", r.sources.length ? cellLink("job posting", r.sources[0]) : "–"];
+      return [cellLink(r.company.name, r.company.url), r.title + (r.locations.length ? " (" + r.locations.join(", ") + ")" : ""), r.level || "–", r.area || "–", r.sources.length ? cellLink("job posting", r.sources[0]) : "–"];
     });
     var c2 = cap(er, er.length);
     slides.push({ layout: "table", tokens: { title: "Executive roles (" + m.roles_basis + ")", note: "Observed open job postings. A posting shows hiring, not an appointment." },
       table: { header: ["Company", "Role", "Level", "Area", "Link"], rows: c2.rows, more: c2.more, empty: "No executive roles " + m.roles_basis + "." } });
 
-    var tc = o.tier_changes.map(function (t) { return [cellLink(t.company.name, t.company.url), t.label, t.from, t.to, t.score === null ? "–" : String(t.score)]; });
-    var c3 = cap(tc, tc.length);
-    slides.push({ layout: "table", tokens: { title: "Tier changes by GTM score", note: "Observed change in the published scores. " + (m.rules_changed ? "Includes the effect of the rule change." : "") },
-      table: { header: ["Company", "GTM score", "Last report", "Now", "Score"], rows: c3.rows, more: c3.more,
-        empty: m.first_report ? "First report: tier changes appear from next week." : "No tier changes." } });
+    // Without a comparison (first report) the comparison slides would be empty: they are left out; the title slide says why.
+    if (!m.first_report) {
+      var tc = o.tier_changes.map(function (t) { return [cellLink(t.company.name, t.company.url), t.label, t.from, t.to, t.score === null ? "–" : String(t.score)]; });
+      var c3 = cap(tc, tc.length);
+      slides.push({ layout: "table", tokens: { title: "Tier changes by GTM score", note: "Observed change in the published scores. " + (m.rules_changed ? "Includes the effect of the rule change." : "") },
+        table: { header: ["Company", "GTM score", "Last report", "Now", "Score"], rows: c3.rows, more: c3.more,
+          empty: m.first_report ? "First report: tier changes appear from next week." : "No tier changes." } });
 
-    var mv = [];
-    SCORE_KEYS.forEach(function (key) {
-      var x = o.movers[key];
-      if (!x.available) { mv.push([x.label, "–", "–", x.reason]); return; }
-      x.up.slice(0, 3).forEach(function (r) { mv.push([x.label, cellLink(r.company.name, r.company.url), r.from + " → " + r.to, signed(r.delta)]); });
-      x.down.slice(0, 3).forEach(function (r) { mv.push([x.label, cellLink(r.company.name, r.company.url), r.from + " → " + r.to, signed(r.delta)]); });
-      if (!x.up.length && !x.down.length) mv.push([x.label, "–", "–", "No score moved."]);
-    });
-    slides.push({ layout: "table", tokens: { title: "Top movers by score", note: "Observed. Up to 3 up and 3 down per score, among companies scored in both reports (at least " + MIN_MOVERS + ")." },
-      table: { header: ["Score", "Company", "Last report → now", "Change"], rows: mv.slice(0, 24), more: 0, empty: "" } });
+      var mv = [];
+      SCORE_KEYS.forEach(function (key) {
+        var x = o.movers[key];
+        if (!x.available) { mv.push([x.label, "–", "–", x.reason]); return; }
+        x.up.slice(0, 3).forEach(function (r) { mv.push([x.label, cellLink(r.company.name, r.company.url), r.from + " → " + r.to, signed(r.delta)]); });
+        x.down.slice(0, 3).forEach(function (r) { mv.push([x.label, cellLink(r.company.name, r.company.url), r.from + " → " + r.to, signed(r.delta)]); });
+        if (!x.up.length && !x.down.length) mv.push([x.label, "–", "–", "No score moved."]);
+      });
+      slides.push({ layout: "table", tokens: { title: "Top movers by score", note: "Observed. Up to 3 up and 3 down per score, among companies scored in both reports (at least " + MIN_MOVERS + ")." },
+        table: { header: ["Score", "Company", "Last report → now", "Change"], rows: mv.slice(0, 24), more: 0, empty: "" } });
+    }
 
     var sec = o.sectors.slice(0, TABLE_ROWS).map(function (s) {
       var p = s.prev;
@@ -398,7 +403,7 @@ var AtlasReport = (function () {
     slides.push({ layout: "chart", chart: "coverage", tokens: { title: "Data coverage", note: "How each company's hiring data was read. Scores with little data carry a low-coverage label and no tier." },
       table: { header: ["Hiring data", "Companies"], rows: cov, more: 0, empty: "" } });
 
-    d.inferred.forEach(function (g) {
+    (m.first_report ? [] : d.inferred).forEach(function (g) {
       var rows = g.items.map(function (it) {
         var facts = it.facts.map(function (f) { return f.text; }).join("; ") || "–";
         var src = it.facts.filter(function (f) { return f.url; })[0];

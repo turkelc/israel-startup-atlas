@@ -1,0 +1,81 @@
+// Duplicates: release QA suspects (dedupe.js) and executive roles grouped by title (scoring.js, events.js, report.js).
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const D = require("../src/core/dedupe.js");
+const S = require("../src/core/scoring.js");
+const E = require("../src/core/events.js");
+const R = require("../src/core/release.js");
+const P = require("../src/core/report.js");
+const { AS_OF, fixture } = require("./fixture.cjs");
+
+const round = (id, company_id, round_type, announced_date, amount_usd) => ({ id, company_id, round_type, announced_date, amount_usd, source_url: "https://news.example/" + id });
+
+test("rounds: Apptor's Seed beside its Pre-Seed + Seed is a suspect; Sett's Seed and Series A are not", () => {
+  const s = D.roundSuspects([
+    round(453, 1, "Pre-Seed + Seed", "2026-12-08", 7e6), round(470, 1, "Seed", "2026-12-08", 5.5e6),
+    round(567, 2, "Seed", "2025-05", 12e6), round(568, 2, "Series A", "2025-05", 15e6),
+    round(600, 3, "Seed", "2026-12-01", 5e6), round(601, 3, "Seed", "2026-12-10", 7e6),
+    round(700, 4, "Series B", "2026-10-01", 40e6), round(701, 4, "Series B", "2026-12-01", 40e6),
+  ]);
+  assert.deepEqual(s.map((x) => x.item_id), ["duplicate_round:453-470", "duplicate_round:600-601"]);
+  assert.match(s[0].reason, /part of the other's combined round, 0 day/);
+  assert.equal(D.daysApart("2026-12", "2026-12-31"), 0);
+});
+
+test("jobs: a career-page posting twice or one apply link twice is a suspect; ATS openings with one title are not", () => {
+  const job = (id, company_id, title, location, source, apply_url) => ({ id, company_id, title, location, source, apply_url });
+  const s = D.jobSuspects([
+    job(1, 10, "Optical Engineer", "Unspecified", "web", "https://co.example/jobs/1"),
+    job(2, 10, "OPTICAL ENGINEER ", "Unspecified", "web", "https://co.example/jobs/2"),
+    job(3, 11, "Business Analyst", "Tel Aviv-Yafo, il", "smartrecruiters", "https://jobs.example/3"),
+    job(4, 11, "Business Analyst", "Tel Aviv-Yafo, il", "smartrecruiters", "https://jobs.example/4"),
+    job(5, 12, "VP Marketing", "Tel Aviv, Israel", "comeet", "https://ex.example/03.472"),
+    job(6, 12, "VP Marketing", "New York, US", "comeet", "https://ex.example/24.473"),
+    job(7, 13, "Engineer", "Haifa", "greenhouse", "https://b.example/7?utm=x"),
+    job(8, 13, "Engineer II", "Haifa", "greenhouse", "https://b.example/7"),
+  ]);
+  assert.deepEqual(s.map((x) => x.item_id), ["duplicate_job:10:optical-engineer:unspecified", "duplicate_job:13:engineer-ii:link"]);
+});
+
+test("roles: EX.CO and Fireblocks postings with one title are one role with their places", () => {
+  const roles = S.groupRoles([
+    { title: "VP Marketing", level: "VP", area: "Marketing", url: "https://ex.example/03.472", job_id: 6366, location: "Tel Aviv, Israel" },
+    { title: "VP Marketing", level: "VP", area: "Marketing", url: "https://ex.example/24.473", job_id: 6367, location: "New York, US" },
+    { title: " VP Product Marketing", level: "VP", area: "Marketing", url: "https://fb.example/1", job_id: 4476, location: "San Francisco, California, United States" },
+    { title: "VP Product Marketing", level: "VP", area: "Marketing", url: "https://fb.example/2", job_id: 4477, location: "Tel Aviv-Yafo, Tel Aviv District, Israel" },
+    { title: "vp product  marketing", level: "VP", area: "Marketing", url: "https://fb.example/3", job_id: 4478, location: "Unspecified" },
+  ]);
+  assert.equal(roles.length, 2);
+  assert.deepEqual(roles[0].locations, ["Tel Aviv, Israel", "New York, US"]);
+  assert.deepEqual(roles[0].job_ids, [6366, 6367]);
+  assert.equal(roles[1].title, "VP Product Marketing", "trimmed");
+  assert.equal(roles[1].role_key, "vp-product-marketing");
+  assert.deepEqual(roles[1].locations, ["San Francisco, California, United States", "Tel Aviv-Yafo, Tel Aviv District, Israel"], "no placeholder place");
+});
+
+test("events and report: one executive role event per title, places listed; Other last in sectors", () => {
+  const { source, rules } = fixture();
+  source.companies.filter((c) => c.id === 3 || c.id === 7).forEach((c) => { c.sector = "Other"; }); // Other is now a large sector
+  const execJob = source.jobs.find((j) => /^(VP|Chief)/.test(j.title));
+  assert.ok(execJob, "the fixture has an executive posting");
+  source.jobs.push({ ...execJob, id: 9001, job_key: "id:9001", external_id: "9001", title: " " + execJob.title, location: "New York, US", country: "US", is_israel: false,
+    apply_url: execJob.apply_url + "-ny" });
+  const batch = S.scoreBatch(source, rules, { asOf: AS_OF });
+  const events = E.buildEvents(source, batch).filter((e) => e.event_type === "executive_role_open" && e.company_id === execJob.company_id);
+  const mine = events.filter((e) => e.facts.title === execJob.title.trim());
+  assert.equal(mine.length, 1, "one event for both postings");
+  assert.equal(mine[0].event_id, "exec_role:" + execJob.company_id + ":" + S.roleKey(execJob.title));
+  assert.equal(mine[0].facts.postings, 2);
+  assert.ok(mine[0].facts.locations.includes("New York, US"));
+
+  const rows = R.buildRows(batch, E.buildEvents(source, batch), []);
+  const manifest = { batch_id: "B-2", rules_version: rules.version, batch_date: batch.batch_date, jobs_as_of: batch.jobs_as_of, rules_json: JSON.stringify(rules) };
+  const cur = P.fromRelease(manifest, rows.map((r) => [r[0], r[1], String(r[2]), r[3]]));
+  const d = P.weeklyReportData(cur, null, { reportDate: "2026-12-21", atlasBase: "https://atlas.example" });
+  const role = d.observed.exec_roles.find((r) => r.title === execJob.title.trim() && r.company.name);
+  assert.ok(role.locations.includes("New York, US"));
+  const table = P.slidePlan(d).find((s) => /Executive roles/.test(s.tokens.title)).table.rows;
+  assert.ok(table.some((r) => r[1].includes("New York, US")), "the report lists the role once with its places");
+  const sectors = d.observed.sectors.map((s) => s.sector);
+  assert.equal(sectors.at(-1), "Other", "Other last, even when it is large");
+});

@@ -5,6 +5,7 @@ import { companies, jobPostings, syncLogs } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
 import { isIsraelLocation, israelPlaceIn } from "./format";
 import { stripTrackingParams } from "./url-clean";
+import { cleanJobTitle, parseJobCard, textPieces } from "./job-title";
 import { newRunId, syncOutcome, type SyncOutcome } from "./job-history";
 import { recordJobSync } from "./job-history-db";
 
@@ -436,7 +437,9 @@ function extractJsonLdAndHtmlJobs(html: string, baseUrl: string): NormalizedJob[
     if (!looksLikeJobLink) return;
     if (absUrl === baseUrl || absUrl === `${baseUrl}/`) return;
 
-    let rawText = $(el).text().replace(/\s+/g, " ").trim();
+    // The link's pieces (title, team, place) read separately, so they are not glued into one title
+    const card = parseJobCard(textPieces($, el));
+    let rawText = card.title;
     if (SKIP_NAV_TITLES.has(rawText.toLowerCase())) return;
     if (!rawText || GENERIC_JOB_TITLE.test(rawText)) {
       // A button inside a job card: take the card's heading, else the URL slug.
@@ -456,15 +459,15 @@ function extractJsonLdAndHtmlJobs(html: string, baseUrl: string): NormalizedJob[
 
     // Store only a location the card itself names; never a default city or a placeholder.
     const parentText = $(el).parent().text().replace(/\s+/g, " ").trim();
-    const place = israelPlaceIn(parentText) ?? israelPlaceIn(rawText);
-    const location = place ? (place === "Israel" ? "Israel" : `${place}, Israel`) : "Unspecified";
+    const place = card.location ? null : israelPlaceIn(parentText) ?? israelPlaceIn(rawText);
+    const location = card.location ?? (place ? (place === "Israel" ? "Israel" : `${place}, Israel`) : "Unspecified");
 
     jobs.push({
       externalId: `web-${idx}-${Buffer.from(absUrl).toString("base64").slice(0, 18)}`,
       title: rawText,
       department: null,
       location,
-      isIsrael: place !== null,
+      isIsrael: card.location ? isIsraelLocation(card.location) : place !== null,
       atsProvider: "web",
       applyUrl: absUrl,
       postedAt: null,
@@ -844,7 +847,7 @@ export async function syncCompanyJobs(
         await db.insert(jobPostings).values({
           companyId: company.id,
           externalId: j.externalId,
-          title: j.title,
+          title: cleanJobTitle(j.title) || "Untitled Role",
           department: j.department,
           location: j.location,
           isIsrael: j.isIsrael ? 1 : 0,
