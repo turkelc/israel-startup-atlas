@@ -160,7 +160,7 @@ test("workflow: quick and full modes, one at a time, full skipped when today's s
   const quick = n.slice(n.indexOf('if (MODE === "quick")'), n.indexOf("} else {"));
   assert.deepEqual([...quick.matchAll(/step\("(\w+)"/g)].map((m) => m[1]), ["news", "extraction", "enrich", "verify"]);
   const full = n.slice(n.indexOf("} else {"), n.indexOf('recordStep("record"'));
-  assert.deepEqual([...full.matchAll(/step\("(\w+)"/g)].map((m) => m[1]), ["origin", "events", "overrides", "logos", "websites", "history", "boards", "jobs", "quality"]);
+  assert.deepEqual([...full.matchAll(/step\("(\w+)"/g)].map((m) => m[1]), ["origin", "events", "sources", "overrides", "logos", "websites", "history", "boards", "jobs", "quality"]);
 });
 
 test("a website check keeps the news evidence and replaces only an earlier site's", async () => {

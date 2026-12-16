@@ -83,6 +83,12 @@ portfolio_skips, company_events + company_event_sources (news events of Atlas co
 - `round-verify.ts`: second source per round. Free paths first (publisher link, Atlas headlines already in
   `news_signals`, Google News RSS, company press pages); Gemini Search only for rounds added in the last 7 days
   with a disclosed amount, ≤5 a day. Amount must match ±10%; investors kept only if named verbatim
+- `google-news-url.ts` + `source-resolve.ts`: a round whose source is a Google News link (news.google.com/rss/articles/…)
+  gets the publisher's article as its source, without Gemini: Google's own batchexecute call ("Fbv4je"/"garturlreq",
+  the method of the open-source googlenewsdecoder; undocumented, may change, rate-limited), else the publisher's RSS
+  feed by headline. Investors written verbatim in the article are added (round-verify rule; one model call at most).
+  Full run, 40 rounds a night, rounds without investors first, then the largest; the Google link stays in meta
+  (`gnews:<round id>`); a failed link is retried after 7 days, at most 3 times
 - `funding-history.ts`: earlier rounds via Gemini Search, only for companies added in the last 30 days, ≤3 a
   day, each round confirmed in its own article; skips a round if one of the same stage exists within 60 days
 - `gemini.ts` + `gemini-budget.ts`: every Gemini call goes through a spending guard with counters in `meta`
@@ -122,7 +128,7 @@ tab has an "Exit" column with Acquisition / IPO badges, no Status column), Inves
   with the `GITHUB_DISPATCH_TOKEN` Script Property), Israel time: **quick** at 07:00, 13:00, 19:00 (news, newest
   first, 100 per feed → deal and company-event extraction, newest first, ≤90 headlines → enrich 10 new companies → verify 10 rounds) and
   **full** at 03:00 (origin checks of new companies, ≤3 grounded searches → company events verification, ≤40
-  publisher pages, no Gemini, 14-day expiry → website fixes → logos → unverified
+  publisher pages, no Gemini, 14-day expiry → Google News sources to publisher articles (40 rounds) → website fixes → logos → unverified
   websites → funding history (3 new companies) → board discovery → jobs → data quality). GitHub's own 01:17 UTC schedule (it
   started 13–19 hours late) is the fallback for full only. One concurrency group; a full run skips when today's
   full already succeeded. Each run writes one `nightly_quick` / `nightly_full` row in sync_logs, read by
@@ -209,7 +215,8 @@ unset TURSO_DATABASE_URL TURSO_AUTH_TOKEN
 3. Missing investors on ~75 2026 rounds: let Gemini read unreachable articles (url_context tool), keep the
    verbatim-quote rule
 4. Funding history for the ~97 renamed companies (e.g. BeeHero shows $0): one-off batch run
-5. History rounds use Google News redirect links as sources: resolve them to article URLs
+5. Google News links as round sources: resolved nightly by `source-resolve.ts` (second sources in `verify_sources` and
+   exits still keep Google links)
 6. Fund websites still unresolved (Fortissimo, ScaleUp, Catalyst, Terra, ...)
 7. README: screenshots; cookie banner later
 8. Watch for 2026 IPOs still pending (UVision, Silentium, Civan Lasers, BridgeWise, Lendbuzz); the extractor
