@@ -133,7 +133,11 @@ tab has an "Exit" column with Acquisition / IPO badges, no Status column), Inves
   `israel_evidence`; otherwise hidden and searched (`src/lib/origin-verify.ts`). The outlet does not vouch for an
   acquired company (often the foreign target of an Israeli buyer). An outlet-reported company is hidden only if a
   fetched page shows a foreign base with no Israeli link around it. Descriptions ("U.S. aircraft maintenance
-  business") and Hebrew-only names (Globes' Hebrew feed) never create a company.
+  business") and Hebrew-only names (Globes' Hebrew feed) never create a company. Before any new company is created
+  (any source), `suspectNameReason` (`src/lib/company-guards.ts`) creates it hidden (`pending review: name …`) when the
+  name reads like a description ("Former IDF cyber officers", "… motor maker", 4+ words, a verb), is a known foreign
+  company (Anthropic, OpenAI, …) or matches an investor (R-Squared → R-Squared Ventures); the morning mail lists them
+  and nothing unhides them automatically.
   Repo secrets: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `GEMINI_API_KEY`
 - Gemini billing: prepaid credits, auto-reload off. Grounding is billed per search query ($14 / 1,000 on
   Gemini 3+; one prompt often runs 2–3 queries). The "5,000 free a month" assumption did not hold: December

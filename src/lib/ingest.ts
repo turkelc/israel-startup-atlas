@@ -25,7 +25,7 @@ import {
   investorAliases,
 } from "@/db/schema";
 import { slugify } from "./format";
-import { isPlaceholderCompanyName } from "./company-guards";
+import { investorNameKey, isPlaceholderCompanyName, suspectNameReason } from "./company-guards";
 
 export interface DealEvent {
   kind: "funding" | "acquisition" | "ipo";
@@ -112,6 +112,12 @@ export async function resolveCompany(input: {
     return { company: match, created: false };
   }
 
+  // A new company whose name reads like a description ("Former IDF cyber officers"), is a known foreign company
+  // (Anthropic) or an investor (R-Squared Ventures) is created hidden, whatever the source, and listed in the morning
+  // health mail. Nothing unhides it automatically.
+  const investorKeys = new Set((await db.select({ name: investors.name }).from(investors)).map((i) => investorNameKey(i.name)));
+  const suspect = suspectNameReason(name, investorKeys);
+
   let slug = slugify(name) || `company-${Date.now()}`;
   if (all.some((c) => c.slug === slug)) slug = `${slug}-${all.length}`;
   const [created] = await db
@@ -129,7 +135,7 @@ export async function resolveCompany(input: {
       totalFundingUsd: 0,
       isUnicorn: 0,
       origin: input.origin,
-      hiddenReason: input.hiddenReason ?? null,
+      hiddenReason: suspect ?? input.hiddenReason ?? null,
       israelEvidence: input.israelEvidence ?? null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),

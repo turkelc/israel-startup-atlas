@@ -123,9 +123,9 @@ var AtlasHealth = (function () {
     return (h && h.count) || list(health, key).length;
   }
 
-  /** Every hidden new company in the health answer: origin not confirmed, then shown to be foreign. */
+  /** Every hidden new company in the health answer: origin not confirmed, shown to be foreign, suspect name. */
   function hiddenItems(health) {
-    return list(health, "origin_not_confirmed").concat(list(health, "foreign_per_source"));
+    return list(health, "origin_not_confirmed").concat(list(health, "foreign_per_source"), list(health, "suspect_name"));
   }
 
   /** Hidden companies not yet in a morning mail (by slug). */
@@ -160,12 +160,26 @@ var AtlasHealth = (function () {
     return lines;
   }
 
+  function suspectLines(items, total) {
+    var lines = items.map(function (i) {
+      return "- " + i.name + " (added " + String(i.added_at || "?").slice(0, 10) + "): " + (i.reason || "suspect name") +
+        (i.source_url ? "\n  " + i.source_url : "");
+    });
+    if (total > items.length) lines.push("… and " + (total - items.length) + " more.");
+    return lines;
+  }
+
   function hiddenSections(health, newItems) {
     var lines = [];
-    var origin = list(health, "origin_not_confirmed"), foreign = list(health, "foreign_per_source");
+    var origin = list(health, "origin_not_confirmed"), foreign = list(health, "foreign_per_source"), suspect = list(health, "suspect_name");
     var isNew = {};
     (newItems || []).forEach(function (i) { isNew[i.slug] = true; });
     var newIn = function (items) { return items.filter(function (i) { return isNew[i.slug]; }).length; };
+    if (suspect.length) {
+      lines.push("Hidden: the name looks like a description, a known foreign company or an investor (" + count(health, "suspect_name") + ")" +
+        (newIn(suspect) ? ", " + newIn(suspect) + " new" : "") + ":");
+      lines = lines.concat(suspectLines(suspect, count(health, "suspect_name")), [""]);
+    }
     if (foreign.length) {
       lines.push("Hidden: reported by an Israeli outlet, but a source shows a foreign company (" + count(health, "foreign_per_source") + ")" +
         (newIn(foreign) ? ", " + newIn(foreign) + " new" : "") + ":");
