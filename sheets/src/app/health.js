@@ -5,6 +5,8 @@
  *   never overlaps itself and skips a full run when today's already succeeded.
  *   The token is a fine-grained GitHub token for this repository only, with Actions read and write, kept in the Script
  *   Property GITHUB_DISPATCH_TOKEN (set by hand, never in code, the sheet or the logs).
+ *   A failed start mails the owner at once (one mail per error per Israel day) and is retried once, 10 minutes later,
+ *   by the one-off trigger retryAtlasDispatch.
  * - morningHealthCheck (09:00, after the 07:00 quick run): reads the Atlas GET /api/health and the installed
  *   triggers; mails the owner only when something is wrong or a new company was hidden. A quiet morning sends nothing.
  * - installAllTriggers (Admin menu): installs every time-based trigger.
@@ -15,29 +17,62 @@ var QUICK_HOURS_ = [7, 13, 19];
 function dispatchFull() { dispatchAtlasUpdate_("full"); }
 function dispatchQuick() { dispatchAtlasUpdate_("quick"); }
 
-function dispatchAtlasUpdate_(mode) {
+/** The one-off trigger 10 minutes after a failed start: tries that mode once more, and never schedules another. */
+function retryAtlasDispatch() {
+  deleteTriggers_("retryAtlasDispatch");
+  var mode = getState_("DISPATCH_RETRY");
+  setState_("DISPATCH_RETRY", "");
+  if (mode === "full" || mode === "quick") dispatchAtlasUpdate_(mode, true);
+}
+
+/**
+ * Starts the workflow in one mode. On failure: logs it, schedules one retry 10 minutes later (not for a missing token,
+ * not from the retry itself), and mails the owner at once, at most once a day for the same error.
+ */
+function dispatchAtlasUpdate_(mode, isRetry) {
   var token = PropertiesService.getScriptProperties().getProperty("GITHUB_DISPATCH_TOKEN");
   var at = nowIso_();
-  if (!token) {
-    setState_("DISPATCH_" + mode, JSON.stringify({ at: at, ok: false, code: 0 }));
-    log_("atlas_dispatch", "error", null, 0, mode + ": GITHUB_DISPATCH_TOKEN is not set");
-    return;
-  }
-  var req = AtlasHealth.dispatchRequest(token, prop_("GITHUB_REPO", AtlasHealth.GITHUB_REPO), mode);
+  var tokenMissing = !token;
   var code = 0;
-  try {
-    code = UrlFetchApp.fetch(req.url, req.options).getResponseCode();
-  } catch (e) {
-    code = 0;
+  var detail = "";
+  if (!tokenMissing) {
+    var req = AtlasHealth.dispatchRequest(token, prop_("GITHUB_REPO", AtlasHealth.GITHUB_REPO), mode);
+    try {
+      code = UrlFetchApp.fetch(req.url, req.options).getResponseCode();
+    } catch (e) {
+      code = 0;
+      detail = String((e && e.message) || e).slice(0, 300);
+    }
   }
   var ok = code === 204;
+  var prefix = mode + (isRetry ? " (retry)" : "") + ": ";
   setState_("DISPATCH_" + mode, JSON.stringify({ at: at, ok: ok, code: code }));
-  log_("atlas_dispatch", ok ? "ok" : "error", null, 0, mode + ": GitHub answered HTTP " + code);
-  if (!ok) {
-    sendOwnerMail_("Atlas " + mode + " update did not start",
-      "Starting the " + mode + " Atlas update on GitHub failed (HTTP " + code + ")." +
-      (code === 401 || code === 403 ? " The token may have expired or lost its Actions permission: make a new one and set GITHUB_DISPATCH_TOKEN." : "") +
-      (mode === "full" ? "\n\nGitHub's own schedule still starts the full run later today as a fallback." : "") + "\n\nSee the QA & Run Logs tab.");
+  log_("atlas_dispatch", ok ? "ok" : "error", null, 0,
+    prefix + (tokenMissing ? "GITHUB_DISPATCH_TOKEN is not set" : "GitHub answered HTTP " + code + (detail ? " (" + detail + ")" : "")));
+  if (ok) return;
+  var retryScheduled = !isRetry && !tokenMissing && scheduleDispatchRetry_(mode);
+  var day = Utilities.formatDate(new Date(), HEALTH_TZ_, "yyyy-MM-dd");
+  var check = AtlasHealth.dispatchMailDue(stateJson_("DISPATCH_MAILED", null), AtlasHealth.dispatchErrorKey(code, tokenMissing), day);
+  if (!check.due) {
+    log_("atlas_dispatch", "info", null, 0, prefix + "no mail: the same error was already mailed today");
+    return;
+  }
+  var mail = AtlasHealth.dispatchFailureMail({ mode: mode, code: code, tokenMissing: tokenMissing, detail: detail,
+    isRetry: !!isRetry, retryScheduled: retryScheduled });
+  if (sendOwnerMail_(mail.subject, mail.body)) setState_("DISPATCH_MAILED", JSON.stringify(check.sent));
+}
+
+/** One retry trigger at a time; false when it could not be created. */
+function scheduleDispatchRetry_(mode) {
+  try {
+    deleteTriggers_("retryAtlasDispatch");
+    setState_("DISPATCH_RETRY", mode);
+    ScriptApp.newTrigger("retryAtlasDispatch").timeBased().after(AtlasHealth.DISPATCH_RETRY_MINUTES * 60 * 1000).create();
+    log_("atlas_dispatch", "info", null, 0, mode + ": retry scheduled in " + AtlasHealth.DISPATCH_RETRY_MINUTES + " minutes");
+    return true;
+  } catch (e) {
+    log_("atlas_dispatch", "error", null, 0, mode + ": the retry could not be scheduled (" + String((e && e.message) || e).slice(0, 300) + ")");
+    return false;
   }
 }
 

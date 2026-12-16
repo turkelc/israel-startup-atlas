@@ -98,3 +98,38 @@ test("dispatch: the workflow on main in one mode, the token only in the Authoriz
   assert.equal(q.options.headers.Authorization, "Bearer github_pat_TEST");
   assert.ok(!q.url.includes("github_pat") && !q.options.payload.includes("github_pat"));
 });
+
+test("dispatch failure mail: at most one per error per Israel day, for either mode", () => {
+  const key0 = A.dispatchErrorKey(0, false);
+  assert.equal(key0, "HTTP 0");
+  assert.equal(A.dispatchErrorKey(0, true), "no token");
+  const first = A.dispatchMailDue(null, key0, "2026-12-16");
+  assert.deepEqual(first, { due: true, sent: { day: "2026-12-16", keys: ["HTTP 0"] } });
+  assert.equal(A.dispatchMailDue(first.sent, key0, "2026-12-16").due, false, "the retry or a later run: same error, no second mail");
+  const other = A.dispatchMailDue(first.sent, A.dispatchErrorKey(401, false), "2026-12-16");
+  assert.deepEqual(other, { due: true, sent: { day: "2026-12-16", keys: ["HTTP 0", "HTTP 401"] } }, "a different error is mailed");
+  assert.deepEqual(A.dispatchMailDue(other.sent, key0, "2026-12-17"), { due: true, sent: { day: "2026-12-17", keys: ["HTTP 0"] } }, "a new day starts over");
+  assert.equal(A.dispatchMailDue({ day: "2026-12-16", keys: "junk" }, key0, "2026-12-16").due, true, "bad stored state does not block mail");
+});
+
+test("dispatch failure mail: HTTP 0 names re-authorization; the retry is announced once", () => {
+  assert.equal(A.DISPATCH_RETRY_MINUTES, 10);
+  const m = A.dispatchFailureMail({ mode: "quick", code: 0, detail: "You do not have permission to call UrlFetchApp.fetch", retryScheduled: true });
+  assert.equal(m.subject, "Atlas quick update did not start (GitHub answered HTTP 0)");
+  assert.match(m.body, /Possible cause: Apps Script may be asking for authorization again: in the editor, run dispatchQuick once\./);
+  assert.match(m.body, /Error: You do not have permission/);
+  assert.match(m.body, /tried once more automatically in 10 minutes/);
+  assert.doesNotMatch(m.body, /fallback/, "only the full run has GitHub's schedule as a fallback");
+
+  const retry = A.dispatchFailureMail({ mode: "full", code: 500, isRetry: true });
+  assert.match(retry.body, /failed \(GitHub answered HTTP 500\) on the automatic retry\./);
+  assert.match(retry.body, /not tried again automatically/);
+  assert.match(retry.body, /GitHub's own schedule still starts the full run/);
+  assert.doesNotMatch(retry.body, /authorization again/);
+
+  assert.match(A.dispatchFailureMail({ mode: "quick", code: 401, retryScheduled: true }).body, /token may have expired/);
+  assert.match(A.dispatchFailureMail({ mode: "quick", code: 502 }).body, /retry could not be scheduled/);
+  const none = A.dispatchFailureMail({ mode: "quick", code: 0, tokenMissing: true });
+  assert.match(none.subject, /GITHUB_DISPATCH_TOKEN is not set/);
+  assert.doesNotMatch(none.body, /authorization again|retry/);
+});

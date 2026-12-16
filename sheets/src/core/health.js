@@ -256,7 +256,54 @@ var AtlasHealth = (function () {
     };
   }
 
+  /** A failed start is tried once more after this many minutes. */
+  var DISPATCH_RETRY_MINUTES = 10;
+
+  /**
+   * The error of a failed start, the same for both modes: "no token", or "HTTP <code>" (HTTP 0: the request never
+   * reached GitHub). One mail per error per Israel day.
+   */
+  function dispatchErrorKey(code, tokenMissing) {
+    return tokenMissing ? "no token" : "HTTP " + code;
+  }
+
+  /**
+   * Whether this error is mailed today. sent: the stored { day, keys } (or null); day: today in Israel (yyyy-MM-dd).
+   * Returns { due, sent }: sent is what to store once the mail went out (a new day starts an empty list).
+   */
+  function dispatchMailDue(sent, key, day) {
+    var keys = sent && sent.day === day && Array.isArray(sent.keys) ? sent.keys : [];
+    if (keys.indexOf(key) >= 0) return { due: false, sent: { day: day, keys: keys } };
+    return { due: true, sent: { day: day, keys: keys.concat([key]) } };
+  }
+
+  /**
+   * The owner's mail about a failed start. f: { mode, code, tokenMissing, detail (the exception text, if any),
+   * isRetry (this was the automatic retry), retryScheduled (a retry is set for 10 minutes later) }.
+   */
+  function dispatchFailureMail(f) {
+    var lines = [];
+    var what = f.tokenMissing ? "GITHUB_DISPATCH_TOKEN is not set" : "GitHub answered HTTP " + f.code;
+    lines.push("Starting the " + f.mode + " Atlas update on GitHub failed (" + what + ")" + (f.isRetry ? " on the automatic retry." : "."));
+    if (f.detail) lines.push("Error: " + f.detail);
+    if (f.tokenMissing) {
+      lines.push("Add GITHUB_DISPATCH_TOKEN in Project Settings → Script Properties.");
+    } else if (f.code === 0) {
+      lines.push("The request never reached GitHub. Possible cause: Apps Script may be asking for authorization again: in the editor, run dispatchQuick once.");
+    } else if (f.code === 401 || f.code === 403) {
+      lines.push("The token may have expired or lost its Actions permission: make a new one and set GITHUB_DISPATCH_TOKEN.");
+    }
+    if (f.retryScheduled) lines.push("It will be tried once more automatically in " + DISPATCH_RETRY_MINUTES + " minutes.");
+    else if (f.isRetry) lines.push("It is not tried again automatically.");
+    else if (!f.tokenMissing) lines.push("The automatic retry could not be scheduled.");
+    if (f.mode === "full") lines.push("GitHub's own schedule still starts the full run later today as a fallback.");
+    lines.push("You get at most one mail a day for the same error. See the QA & Run Logs tab.");
+    return { subject: "Atlas " + f.mode + " update did not start (" + what + ")", body: lines.join("\n\n") };
+  }
+
   return {
+    DISPATCH_RETRY_MINUTES: DISPATCH_RETRY_MINUTES, dispatchErrorKey: dispatchErrorKey, dispatchMailDue: dispatchMailDue,
+    dispatchFailureMail: dispatchFailureMail,
     SCHEMA_VERSION: SCHEMA_VERSION, MAX_AGE_HOURS: MAX_AGE_HOURS, GITHUB_REPO: GITHUB_REPO, REQUIRED_TRIGGERS: REQUIRED_TRIGGERS,
     problems: problems, missingTriggers: missingTriggers, hiddenItems: hiddenItems, newHidden: newHidden, shouldMail: shouldMail,
     mailText: mailText, weeklyHiddenText: weeklyHiddenText, dispatchRequest: dispatchRequest,
