@@ -238,6 +238,73 @@ export async function atlasNewsArticles(company: string, date: string, excludeUr
     .map((r) => ({ url: r.url, source: r.source ?? domainOf(r.url), text: `${r.title}. ${r.summary ?? ""}` }));
 }
 
+type Tally = Map<string, { name: string; lead: boolean; urls: Set<string> }>;
+type RoundRow = typeof fundingRounds.$inferSelect;
+type CompanyRow = typeof companies.$inferSelect;
+
+/** Adds the investors the model named, only those written verbatim in the article (and never the company itself). */
+function addVerbatim(tally: Tally, x: Extracted, a: Article, companyName: string) {
+  const add = (names: string[] | undefined, lead: boolean) => {
+    for (const raw of names ?? []) {
+      const name = raw.trim();
+      if (!name || !mentions(a.text, name) || slugify(name) === slugify(companyName)) continue; // verbatim only
+      const k = slugify(name);
+      const e = tally.get(k) ?? { name, lead: false, urls: new Set<string>() };
+      e.lead ||= lead;
+      e.urls.add(a.url);
+      tally.set(k, e);
+    }
+  };
+  add(x.lead_investors, true);
+  add(x.investors, false);
+}
+
+/** Write investors with their source counts (existing links from the first source count as one source). */
+async function writeInvestors(round: RoundRow, company: CompanyRow, tally: Tally) {
+  const existing = await db.select().from(roundInvestors).where(eq(roundInvestors.roundId, round.id));
+  for (const e of tally.values()) {
+
+    const slug = slugify(e.name);
+    let [inv] = await db.select().from(investors).where(eq(investors.slug, slug));
+    if (!inv) {
+      [inv] = await db
+        .insert(investors)
+        .values({ slug, name: e.name, type: /^[A-Z][a-z]+ [A-Z][a-z]+$/.test(e.name) ? "Angel / Syndicate" : "VC", hqCountry: "—", focusSectors: JSON.stringify([company.sector]) })
+        .returning();
+    }
+    const link = existing.find((l) => l.investorId === inv.id);
+    const urls = [...e.urls];
+    if (link) {
+      const prev: string[] = link.sourceUrls ? JSON.parse(link.sourceUrls) : round.sourceUrl ? [round.sourceUrl] : [];
+      const all = [...new Set([...prev, ...urls])];
+      await db
+        .update(roundInvestors)
+        .set({ isLead: link.isLead || e.lead ? 1 : 0, sourceUrls: JSON.stringify(all), sourceCount: all.length })
+        .where(eq(roundInvestors.id, link.id));
+    } else {
+      await db.insert(roundInvestors).values({ roundId: round.id, investorId: inv.id, isLead: e.lead ? 1 : 0, sourceUrls: JSON.stringify(urls), sourceCount: urls.length });
+    }
+  }
+
+}
+
+/**
+ * The investors of a round from one article (its own source, e.g. once a Google News link is resolved): the same
+ * extraction and verbatim rule as the second-source check. Returns how many investors the article names.
+ */
+export async function investorsFromArticle(roundId: number, article: Article): Promise<number> {
+  const [round] = await db.select().from(fundingRounds).where(eq(fundingRounds.id, roundId));
+  if (!round) return 0;
+  const [company] = await db.select().from(companies).where(eq(companies.id, round.companyId));
+  if (!company) return 0;
+  const x = await extract(article, company.name, round.amountUsd, round.announcedDate);
+  if (!x?.about_this_round) return 0;
+  const tally: Tally = new Map();
+  addVerbatim(tally, x, article, company.name);
+  await writeInvestors(round, company, tally);
+  return tally.size;
+}
+
 export async function verifyRound(roundId: number) {
   const [round] = await db.select().from(fundingRounds).where(eq(fundingRounds.id, roundId));
   if (!round) return null;
@@ -288,55 +355,20 @@ export async function verifyRound(roundId: number) {
   }
 
   // Investor name -> { lead?, urls }
-  const tally = new Map<string, { name: string; lead: boolean; urls: Set<string> }>();
+  const tally: Tally = new Map();
   let amount = round.amountUsd, valuation = round.postMoneyValuationUsd, roundType = round.roundType;
   const used: string[] = [];
   for (const a of articles) {
     const x = await extract(a, company.name, round.amountUsd, round.announcedDate);
     if (!x?.about_this_round) continue;
     used.push(a.url);
-    const add = (names: string[] | undefined, lead: boolean) => {
-      for (const raw of names ?? []) {
-        const name = raw.trim();
-        if (!name || !mentions(a.text, name) || slugify(name) === slugify(company.name)) continue; // verbatim only
-        const k = slugify(name);
-        const e = tally.get(k) ?? { name, lead: false, urls: new Set<string>() };
-        e.lead ||= lead;
-        e.urls.add(a.url);
-        tally.set(k, e);
-      }
-    };
-    add(x.lead_investors, true);
-    add(x.investors, false);
+    addVerbatim(tally, x, a, company.name);
     if (!amount && x.amount_musd && amountsIn(a.text).length) amount = Math.round(x.amount_musd * 1e6);
     if (!valuation && x.valuation_musd && /valu/i.test(a.text)) valuation = Math.round(x.valuation_musd * 1e6);
     if ((!roundType || roundType === "Undisclosed") && x.round && new RegExp(x.round.replace(/[^a-z0-9 ]/gi, ""), "i").test(a.text)) roundType = x.round;
   }
 
-  // Write investors with their source counts (existing links from the first source count as one source)
-  const existing = await db.select().from(roundInvestors).where(eq(roundInvestors.roundId, round.id));
-  for (const e of tally.values()) {
-    const slug = slugify(e.name);
-    let [inv] = await db.select().from(investors).where(eq(investors.slug, slug));
-    if (!inv) {
-      [inv] = await db
-        .insert(investors)
-        .values({ slug, name: e.name, type: /^[A-Z][a-z]+ [A-Z][a-z]+$/.test(e.name) ? "Angel / Syndicate" : "VC", hqCountry: "—", focusSectors: JSON.stringify([company.sector]) })
-        .returning();
-    }
-    const link = existing.find((l) => l.investorId === inv.id);
-    const urls = [...e.urls];
-    if (link) {
-      const prev: string[] = link.sourceUrls ? JSON.parse(link.sourceUrls) : round.sourceUrl ? [round.sourceUrl] : [];
-      const all = [...new Set([...prev, ...urls])];
-      await db
-        .update(roundInvestors)
-        .set({ isLead: link.isLead || e.lead ? 1 : 0, sourceUrls: JSON.stringify(all), sourceCount: all.length })
-        .where(eq(roundInvestors.id, link.id));
-    } else {
-      await db.insert(roundInvestors).values({ roundId: round.id, investorId: inv.id, isLead: e.lead ? 1 : 0, sourceUrls: JSON.stringify(urls), sourceCount: urls.length });
-    }
-  }
+  await writeInvestors(round, company, tally);
 
   const status = used.length === 0 ? (found.length ? "no matching article" : "no article found") : `${used.length + 1} sources`;
   // A roundup (list article) as main source gives way to the announcement article found here; it stays a source.

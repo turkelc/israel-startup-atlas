@@ -102,6 +102,11 @@ async function recordStep(id: string, name: string, fn: () => Promise<unknown>) 
       const { verifyPendingEvents } = await import("../src/lib/company-events");
       return verifyPendingEvents();
     }, 300);
+    // Google News links → the publisher's article (no Gemini to resolve; one model call per article for investors).
+    await step("sources", "Google News sources to publisher articles (40 rounds, largest without investors first)", async () => {
+      const { resolveGoogleNewsSources } = await import("../src/lib/source-resolve");
+      return resolveGoogleNewsSources(40, { deadline: Date.now() + 330_000 });
+    }, 360);
     await step("overrides", "website corrections", () => applyWebsiteOverrides());
     await step("logos", "missing logos", () => backfillLogos());
     await step("websites", "unverified websites", () => retryWebsites(15));
