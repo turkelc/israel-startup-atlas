@@ -14,7 +14,7 @@ import { and, asc, eq, isNotNull, isNull, like } from "drizzle-orm";
 import { db } from "@/db";
 import { acquisitions, companies, fundingRounds, meta, syncLogs } from "@/db/schema";
 import { geminiSearchJson, hasGemini, searchAvailable, GeminiQuotaError } from "./gemini";
-import { NOT_ISRAELI_IN_SOURCE } from "./company-guards";
+import { NOT_ISRAELI_IN_SOURCE, SUSPECT_NAME_PREFIX } from "./company-guards";
 import { OUTLET_EVIDENCE_PREFIX } from "./outlets";
 import { fetchHtml } from "./logo";
 
@@ -255,5 +255,17 @@ export async function hiddenNewCompanies(limit = 25) {
     }
     return { count: rows.length, items };
   };
-  return { origin_not_confirmed: await list(NOT_ISRAELI_IN_SOURCE, "origin_check"), foreign_per_source: await list(FOREIGN_PER_SOURCE, "foreign_check") };
+  // Names that read like a description, a known foreign company or an investor (company-guards suspectNameReason).
+  const suspectRows = await db.select({ id: companies.id, name: companies.name, slug: companies.slug, createdAt: companies.createdAt, reason: companies.hiddenReason })
+    .from(companies).where(like(companies.hiddenReason, `${SUSPECT_NAME_PREFIX}%`));
+  suspectRows.sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  const suspectItems = [];
+  for (const r of suspectRows.slice(0, limit)) {
+    suspectItems.push({ name: r.name, slug: r.slug, added_at: r.createdAt, source_url: await creatingSource(r.id), reason: (r.reason ?? "").replace(/^pending review: /, "") });
+  }
+  return {
+    origin_not_confirmed: await list(NOT_ISRAELI_IN_SOURCE, "origin_check"),
+    foreign_per_source: await list(FOREIGN_PER_SOURCE, "foreign_check"),
+    suspect_name: { count: suspectRows.length, items: suspectItems },
+  };
 }

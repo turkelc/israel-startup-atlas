@@ -75,6 +75,20 @@ test("hidden companies: both lists, mailed once when new; a quiet morning stays 
   assert.equal(A.weeklyHiddenText({ ...health(), company_events: null }), "", "before the migration: no line");
 });
 
+test("hidden companies with a suspect name: their own section in the morning mail, with the reason and the article", () => {
+  const suspect = [{ name: "Former IDF cyber officers", slug: "former-idf-cyber-officers", added_at: "2026-12-16T05:55:58Z",
+    source_url: "https://news.google.com/rss/articles/x", reason: 'name looks like a description (starts with "former")' }];
+  const h = health({ hidden_review: { pending_count: 1, origin_not_confirmed: { count: 0, items: [] }, foreign_per_source: { count: 0, items: [] },
+    suspect_name: { count: 1, items: suspect } } });
+  const fresh = A.newHidden(A.hiddenItems(h), []);
+  assert.deepEqual(fresh.map((i) => i.slug), ["former-idf-cyber-officers"]);
+  assert.equal(A.shouldMail([], fresh), true);
+  const m = A.mailText([], h, fresh);
+  assert.equal(m.subject, "Atlas health: 1 new hidden company to review");
+  assert.match(m.body, /Hidden: the name looks like a description, a known foreign company or an investor \(1\), 1 new:\n- Former IDF cyber officers \(added 2026-12-16\): name looks like a description \(starts with "former"\)\n {2}https:\/\/news\.google\.com\/rss\/articles\/x/);
+  assert.equal(A.hiddenItems(health()).length, 0, "an older health answer without the list still works");
+});
+
 test("dispatch: the workflow on main in one mode, the token only in the Authorization header", () => {
   const q = A.dispatchRequest("github_pat_TEST", undefined, "quick");
   assert.equal(q.url, "https://api.github.com/repos/turkelc/israel-startup-atlas/actions/workflows/nightly.yml/dispatches");

@@ -87,3 +87,28 @@ test("a new company from a trusted outlet is created visible with the outlet and
   assert.equal((sqlite.prepare("SELECT israel_evidence e FROM companies WHERE slug = 'visibleco'").get() as { e: string }).e,
     "Reported by CTech: https://www.calcalistech.com/v", "an existing company's evidence is not overwritten");
 });
+
+test("a description, a known foreign company or an investor's name: created hidden even from a trusted outlet", async () => {
+  const { sqlite } = await import("@/db");
+  const { ingestEvent } = await import("./ingest");
+  const { hiddenNewCompanies } = await import("./origin-verify");
+  sqlite.prepare("INSERT INTO investors (slug, name, type, hq_country) VALUES ('r-squared-ventures', 'R-Squared Ventures', 'VC', 'Israel')").run();
+  const trusted = { newCompanyHiddenReason: null, companyWebsite: null };
+  await ingestEvent(ev({ ...trusted, companyName: "Former IDF cyber officers", amountUsd: 10_000_000, sourceUrl: "https://www.calcalistech.com/idf",
+    newCompanyIsraelEvidence: "Reported by CTech: https://www.calcalistech.com/idf" }));
+  await ingestEvent(ev({ ...trusted, companyName: "Anthropic", kind: "ipo", sourceUrl: "https://www.calcalistech.com/ipo", acquirer: "NASDAQ" }));
+  await ingestEvent(ev({ ...trusted, companyName: "R-Squared", amountUsd: 50_000_000, sourceUrl: "https://www.calcalistech.com/rsq" }));
+  await ingestEvent(ev({ ...trusted, companyName: "ShopperAI", amountUsd: 9_000_000, sourceUrl: "https://www.calcalistech.com/shop" }));
+  const reason = (slug: string) => (sqlite.prepare("SELECT hidden_reason r FROM companies WHERE slug = ?").get(slug) as { r: string | null } | undefined)?.r;
+  assert.equal(reason("former-idf-cyber-officers"), 'pending review: name looks like a description (starts with "former")');
+  assert.equal(reason("anthropic"), "pending review: name of a known foreign company");
+  assert.equal(reason("r-squared"), "pending review: name matches an investor");
+  assert.equal(reason("shopperai"), null, "a real name from a trusted outlet stays visible");
+  assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM funding_rounds r JOIN companies c ON c.id = r.company_id WHERE c.slug = 'former-idf-cyber-officers'").get() as { n: number }).n, 1,
+    "the round is kept with its source (hidden with the company), never dropped");
+  const h = await hiddenNewCompanies();
+  assert.deepEqual(h.suspect_name.items.map((i) => i.slug).sort(), ["anthropic", "former-idf-cyber-officers", "r-squared"]);
+  const idf = h.suspect_name.items.find((i) => i.slug === "former-idf-cyber-officers")!;
+  assert.equal(idf.source_url, "https://www.calcalistech.com/idf");
+  assert.equal(idf.reason, 'name looks like a description (starts with "former")');
+});
