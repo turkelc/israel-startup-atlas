@@ -158,6 +158,18 @@ test("nightly start and health check: GitHub only through one dispatch call; the
   assert.match(body("dispatchFull"), /dispatchAtlasUpdate_\("full"\)/);
   assert.match(body("dispatchQuick"), /dispatchAtlasUpdate_\("quick"\)/);
   assert.match(dispatch, /UrlFetchApp\.fetch\(req\.url, req\.options\)/);
+  // a failed start: mailed at once (one mail per error per day), retried once 10 minutes later, never from the retry
+  assert.match(dispatch, /if \(ok\) return;/);
+  assert.match(dispatch, /var retryScheduled = !isRetry && !tokenMissing && scheduleDispatchRetry_\(mode\);/);
+  assert.match(dispatch, /if \(!check\.due\) \{/);
+  assert.match(dispatch, /if \(sendOwnerMail_\(mail\.subject, mail\.body\)\) setState_\("DISPATCH_MAILED", JSON\.stringify\(check\.sent\)\);/);
+  assert.match(body("scheduleDispatchRetry_"), /deleteTriggers_\("retryAtlasDispatch"\);[\s\S]*newTrigger\("retryAtlasDispatch"\)\.timeBased\(\)\.after\(AtlasHealth\.DISPATCH_RETRY_MINUTES \* 60 \* 1000\)\.create\(\)/);
+  const retry = body("retryAtlasDispatch");
+  assert.match(retry, /^function retryAtlasDispatch\(\) \{\n  deleteTriggers_\("retryAtlasDispatch"\);/, "the one-off trigger removes itself first");
+  assert.match(retry, /dispatchAtlasUpdate_\(mode, true\)/, "the retry never schedules another");
+  for (const call of body("scheduleDispatchRetry_").match(/(log_|setState_)\([^;]*;/g) || []) {
+    assert.ok(!/\b(token|req)\b/.test(call.replace(/"(?:[^"\\]|\\.)*"/g, '""')), "no token: " + call);
+  }
   for (const call of dispatch.match(/(log_|sendOwnerMail_|setState_)\([^;]*;/g) || []) {
     const code = call.replace(/"(?:[^"\\]|\\.)*"/g, '""'); // the words of a message may say "token"; its values may not
     assert.ok(!/\b(token|req)\b/.test(code), "no token in logs, state or mail: " + call);

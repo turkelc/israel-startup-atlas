@@ -130,7 +130,8 @@ tab has an "Exit" column with Acquisition / IPO badges, no Status column), Inves
   **full** at 03:00 (origin checks of new companies, ≤3 grounded searches → company events verification, ≤40
   publisher pages, no Gemini, 14-day expiry → Google News sources to publisher articles (40 rounds) → website fixes → logos → unverified
   websites → funding history (3 new companies) → board discovery → jobs → data quality). GitHub's own 01:17 UTC schedule (it
-  started 13–19 hours late) is the fallback for full only. One concurrency group; a full run skips when today's
+  started 13–19 hours late) is the fallback for full only. A failed start mails the owner at once (one mail per error
+  per day; HTTP 0 points to Apps Script re-authorization) and is retried once 10 minutes later (`retryAtlasDispatch`). One concurrency group; a full run skips when today's
   full already succeeded. Each run writes one `nightly_quick` / `nightly_full` row in sync_logs, read by
   `GET /api/health`; the sheet's `morningHealthCheck` (09:00) mails the owner only when something is wrong or a
   company was newly hidden.

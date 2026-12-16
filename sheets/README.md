@@ -101,7 +101,10 @@ Scopes added for these two features: `presentations`, `drive.file` (only files t
 - `dispatchFull` / `dispatchQuick` start the Atlas workflow `nightly.yml` on `main` (GitHub `workflow_dispatch`, mode
   `full` or `quick`). They need the Script Property `GITHUB_DISPATCH_TOKEN`: a fine-grained GitHub token for this
   repository only, with **Actions: Read and write** and nothing else, set by hand (never in code, the sheet or logs).
-  A failed start mails the owner. GitHub's own schedule is a fallback for the full run only; runs never overlap, and a
+  A failed start (quick or full) mails the owner at once, at most once a day for the same error (HTTP 0, meaning the
+  request never reached GitHub, says Apps Script may need authorizing again: run `dispatchQuick` once in the editor),
+  and is tried once more 10 minutes later by the one-off trigger `retryAtlasDispatch` (not for a missing token; the
+  retry never schedules another). GitHub's own schedule is a fallback for the full run only; runs never overlap, and a
   full run skips itself when today's already succeeded.
 - `morningHealthCheck` reads the Atlas `GET /api/health` (public data: step times, counts, hidden new companies with
   their public sources) and the installed triggers. It mails the owner only when the quick update has not succeeded
