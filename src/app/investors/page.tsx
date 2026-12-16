@@ -1,5 +1,9 @@
 import { queryInvestors } from "@/lib/queries";
 import { InvestorsExplorer } from "@/components/InvestorsExplorer";
+import type { Metadata } from "next";
+import { pageMeta } from "@/lib/site";
+
+export const metadata: Metadata = pageMeta("/investors");
 
 export const dynamic = "force-dynamic";
 

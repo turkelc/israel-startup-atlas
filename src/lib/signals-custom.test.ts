@@ -78,7 +78,7 @@ test("only Apps Script sandbox origins are accepted", () => {
   for (const o of [
     "https://script.google.com", "http://n-abc-0lu-script.googleusercontent.com", "https://n-abc-0lu-script.googleusercontent.com.evil.com",
     "https://evil.com/n-abc-0lu-script.googleusercontent.com", "https://x.n-abc-0lu-script.googleusercontent.com", "null", "",
-    "https://israel-startup-atlas.vercel.app",
+    "https://israel-startup-atlas.vercel.app", "https://www.israelstartupatlas.com",
   ]) assert.equal(isPanelOrigin(o), false, o);
 });
 

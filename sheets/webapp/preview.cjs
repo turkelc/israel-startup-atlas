@@ -1,6 +1,6 @@
 // Local preview of the web app pages, without Apps Script: evaluates the templates the way HtmlService does and
 // feeds them a release built from an Atlas source export scored with the default rules.
-//   curl -s https://israel-startup-atlas.vercel.app/api/signals/source > /tmp/source.json
+//   curl -s https://www.israelstartupatlas.com/api/signals/source > /tmp/source.json
 //   node sheets/webapp/preview.cjs /tmp/source.json /tmp/preview      -> /tmp/preview/index.html, rules.html
 // Development only: the deployed web app reads the published Release tab instead.
 const fs = require("node:fs");
@@ -30,7 +30,7 @@ const manifest = R.manifest({
 });
 const payload = X.buildPayload(X.parseRelease(manifest, rows.map((r) => [r[0], r[1], String(r[2]), r[3]])), R.releaseText, sha256);
 const src = path.join(__dirname, "src");
-const config = { selfUrl: "rules.html#", atlasBase: "https://israel-startup-atlas.vercel.app", sourceUrl: "https://github.com/turkelc/israel-startup-atlas/tree/main/sheets" };
+const config = { selfUrl: "rules.html#", atlasBase: "https://www.israelstartupatlas.com", sourceUrl: "https://github.com/turkelc/israel-startup-atlas/tree/main/sheets" };
 
 function render(file, data = payload, conf = config) {
   return fs.readFileSync(path.join(src, file), "utf8")
@@ -45,7 +45,7 @@ fs.writeFileSync(path.join(outDir, "rules.html"), render("Rules.html"));
 const panelData = { ok: true, release: payload.release, rules: payload.rules };
 for (const [name, custom] of [["panel.html", "1"], ["panel-unavailable.html", "0"]]) {
   const init = X.panelInit(payload.rules, { custom, rv: payload.rules.version });
-  fs.writeFileSync(path.join(outDir, name), render("Panel.html", panelData, { ...config, atlasOrigin: "http://localhost:3100", init }));
+  fs.writeFileSync(path.join(outDir, name), render("Panel.html", panelData, { ...config, atlasOrigins: ["http://localhost:3100"], init }));
 }
 // The panel embedded like the Atlas does: full width (desktop), phone width, and the "next release" state.
 fs.writeFileSync(path.join(outDir, "panel-frame.html"), '<!DOCTYPE html><body style="margin:0;background:#eee;padding:16px;display:grid;gap:16px;grid-template-columns:1150px">' +

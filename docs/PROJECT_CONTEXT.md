@@ -8,7 +8,10 @@ A free, sourced replacement for Startup Nation Central's Finder (closed Sep 2026
 funding rounds, exits (acquisitions and IPOs), investors (VC portfolios) and open jobs. Built by Cem Turkel as a
 portfolio project. Core rule: every data point links to a source; unverifiable data is flagged or left out.
 
-- Live: https://israel-startup-atlas.vercel.app (each deploy also gets a long per-deploy URL; share the short one)
+- Live: https://www.israelstartupatlas.com (canonical). israelstartupatlas.com → www is a 308 in Vercel's domain
+  settings; pages on israel-startup-atlas.vercel.app redirect (308) to the same path on www once
+  `NEXT_PUBLIC_SITE_URL` is set (`legacyRedirects` in `src/lib/site.ts`, via `next.config.ts`; API routes and preview
+  deployments are not redirected). Canonical links, Open Graph URLs, `/sitemap.xml` and `/robots.txt` use the same value
 - Repo: https://github.com/turkelc/israel-startup-atlas (branch `main`; Vercel deploys on every push)
 - Local folder: `~/.gemini/antigravity/scratch/il-tech-finder` (edited in Antigravity / VS Code)
 - Brand: name "Israel Startup Atlas"; palette Deep Navy #0B1F44, Primary Blue #2563EB, Sky Blue #93C5FD,
@@ -111,7 +114,8 @@ tab has an "Exit" column with Acquisition / IPO badges, no Status column), Inves
 
 ### Production setup
 - `src/db/index.ts`: uses Turso when `TURSO_DATABASE_URL` is set, else `data/il-finder.db`
-- Vercel env vars: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `DISABLE_AUTO_SYNC=1`, `NEXT_PUBLIC_GA_ID`
+- Vercel env vars: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `DISABLE_AUTO_SYNC=1`, `NEXT_PUBLIC_GA_ID`,
+  `NEXT_PUBLIC_SITE_URL=https://www.israelstartupatlas.com` (Production only)
 - `src/middleware.ts`: on Vercel blocks /sync, /api/sync, /api/deals, /api/extract-deal, /api/cron and every
   non-GET API request (prevents vandalism)
 - GitHub Actions `.github/workflows/nightly.yml`, started by the operations sheet (Apps Script, workflow_dispatch
@@ -203,7 +207,7 @@ unset TURSO_DATABASE_URL TURSO_AUTH_TOKEN
 4. Funding history for the ~97 renamed companies (e.g. BeeHero shows $0): one-off batch run
 5. History rounds use Google News redirect links as sources: resolve them to article URLs
 6. Fund websites still unresolved (Fortissimo, ScaleUp, Catalyst, Terra, ...)
-7. README: live link and screenshots; custom domain (e.g. israelstartupatlas.com); cookie banner later
+7. README: screenshots; cookie banner later
 8. Watch for 2026 IPOs still pending (UVision, Silentium, Civan Lasers, BridgeWise, Lendbuzz); the extractor
    should pick them up, otherwise add them to `seed-ipos-2026.ts`
 9. `atlas-dump.sql` (with one third-party email in a job URL) is still in Git history (commit 93a8e3d);

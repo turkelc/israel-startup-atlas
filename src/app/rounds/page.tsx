@@ -1,6 +1,10 @@
 import { queryRounds } from "@/lib/queries";
 import { RoundsExplorer } from "@/components/RoundsExplorer";
 import { DigestSubscribe } from "@/components/DigestSubscribe";
+import type { Metadata } from "next";
+import { pageMeta } from "@/lib/site";
+
+export const metadata: Metadata = pageMeta("/rounds");
 
 export const dynamic = "force-dynamic";
 

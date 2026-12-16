@@ -1,5 +1,9 @@
 import { queryJobs } from "@/lib/queries";
 import { JobsBoard } from "@/components/JobsBoard";
+import type { Metadata } from "next";
+import { pageMeta } from "@/lib/site";
+
+export const metadata: Metadata = pageMeta("/jobs");
 
 export const dynamic = "force-dynamic";
 

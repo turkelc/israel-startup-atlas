@@ -45,9 +45,10 @@ company list; the full page at the plain `/exec` URL stays as it is.
   deep (Atlas → script.google.com → googleusercontent.com → user frame), and `window.top.postMessage` reaches the
   Atlas with a real origin, because Google's sandbox includes `allow-same-origin`.
 
-`ATLAS_BASE_URL` (Script Property, optional) must be the Atlas's own origin, for example
-`https://israel-startup-atlas.vercel.app`. Messages to any other origin, such as a Vercel preview URL, are dropped
-by the browser.
+The panel posts to the Atlas origins only: `ATLAS_BASE_URL` (Script Property, optional, default
+`https://www.israelstartupatlas.com`) first, then `https://www.israelstartupatlas.com`, `https://israelstartupatlas.com`
+and `https://israel-startup-atlas.vercel.app` (`ATLAS_ORIGINS` in `lib/explorer.js`). The browser delivers a message
+only to the page whose origin matches; messages to any other origin, such as a Vercel preview URL, are dropped.
 
 ## Why a separate Apps Script project
 A web app that runs as its owner lets any visitor call every top-level function of its project through
@@ -94,7 +95,7 @@ Do these steps in order. They use your Google account and Vercel. Never paste id
    files with `src/` and sets the manifest (scope, Sheets service, web app settings).
 4. **Script Property.** Project Settings → Script Properties → add `RELEASE_SHEET_ID` = the operations
    spreadsheet's id (the part of its URL between `/d/` and `/edit`). Optional: `ATLAS_BASE_URL` (default
-   `https://israel-startup-atlas.vercel.app`).
+   `https://www.israelstartupatlas.com`).
 5. **Authorize once.** In the editor, select `doGet` and click Run. Approve the consent screen: it asks only
    to "See all your Google Sheets spreadsheets" (read-only). An "unverified app" warning is expected for a
    personal script. The run then reads the release once; it should finish without errors (if no release is

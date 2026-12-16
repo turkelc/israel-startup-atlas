@@ -145,6 +145,8 @@ test("web app: ?view=report returns only a validated Slides link", () => {
 test("nightly start and health check: GitHub only through one dispatch call; the token never leaves the header", () => {
   const manifest = JSON.parse(read(path.join(SRC, "appsscript.json")));
   assert.deepEqual(manifest.urlFetchWhitelist, [
+    "https://www.israelstartupatlas.com/",
+    "https://israelstartupatlas.com/",
     "https://israel-startup-atlas.vercel.app/",
     "https://generativelanguage.googleapis.com/",
     "https://api.github.com/",

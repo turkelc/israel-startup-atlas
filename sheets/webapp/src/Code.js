@@ -15,7 +15,7 @@
  */
 var CACHE_SECONDS_ = 6 * 3600; // CacheService maximum; a new release has a new checksum, so it is never served stale
 var CHUNK_ = 90000; // CacheService allows 100 KB per value
-var DEFAULT_ATLAS_ = "https://israel-startup-atlas.vercel.app";
+var DEFAULT_ATLAS_ = "https://www.israelstartupatlas.com";
 var SOURCE_URL_ = "https://github.com/turkelc/israel-startup-atlas/tree/main/sheets";
 
 function doGet(e) {
@@ -26,10 +26,10 @@ function doGet(e) {
   var data = loadPayloadJson_();
   var config = { selfUrl: ScriptApp.getService().getUrl(), atlasBase: atlasBase_(), sourceUrl: SOURCE_URL_ };
   if (page === "Panel") {
-    // The panel needs the rules only, not the companies; it posts weights to the Atlas origin and nowhere else.
+    // The panel needs the rules only, not the companies; it posts weights to the Atlas origins and nowhere else.
     var payload = JSON.parse(data);
     t.payloadJson = AtlasExplorer.jsonForHtml(payload.ok ? { ok: true, release: payload.release, rules: payload.rules } : payload);
-    config.atlasOrigin = AtlasExplorer.originOf(config.atlasBase);
+    config.atlasOrigins = AtlasExplorer.atlasOrigins(config.atlasBase);
     config.init = payload.ok ? AtlasExplorer.panelInit(payload.rules, params) : null;
   } else {
     t.payloadJson = data;
