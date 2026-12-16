@@ -17,6 +17,10 @@ import { FundingExplorer } from "@/components/FundingExplorer";
 import { AutoSyncWatcher } from "@/components/AutoSyncWatcher";
 import { DigestSubscribe, DIGEST_LINE } from "@/components/DigestSubscribe";
 import { digestFormUrl } from "@/lib/digest-form";
+import type { Metadata } from "next";
+import { pageMeta } from "@/lib/site";
+
+export const metadata: Metadata = pageMeta("/");
 
 export const dynamic = "force-dynamic";
 

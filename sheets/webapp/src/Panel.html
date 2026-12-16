@@ -70,7 +70,7 @@
     <?!= include_("ScoringBundle") ?>
     <script>
       // The control panel: picks a score type and weights and sends them to the Atlas page that embeds it.
-      // It only posts to CONFIG.atlasOrigin (never "*"); the Atlas validates every message again.
+      // It only posts to CONFIG.atlasOrigins (never "*"); the Atlas validates every message again.
       (function () {
         var X = AtlasExplorer;
         var MESSAGE_TYPE = "atlas-signals-weights";
@@ -89,7 +89,7 @@
         // Atlas can add anything Google's wrapper shows above it). Only to the Atlas origin, only when embedded.
         var lastHeight = 0;
         function reportHeight() {
-          if (window.top === window.self || !CONFIG.atlasOrigin) return;
+          if (window.top === window.self || !(CONFIG.atlasOrigins && CONFIG.atlasOrigins.length)) return;
           var h = Math.ceil($("wrap").getBoundingClientRect().bottom) + 2;
           if (h === lastHeight) return;
           lastHeight = h;
@@ -111,7 +111,7 @@
 
         var embedded = window.top !== window.self;
         var sameRules = !init.atlasRulesVersion || init.atlasRulesVersion === DATA.release.rules_version;
-        var enabled = embedded && init.available && sameRules && !!CONFIG.atlasOrigin;
+        var enabled = embedded && init.available && sameRules && !!(CONFIG.atlasOrigins && CONFIG.atlasOrigins.length);
         if (!embedded) notice("This panel controls the ranking on the Atlas Growth Signals page.");
         else if (!init.available) notice("Custom weights are available from the next release.");
         else if (!sameRules) notice("Custom weights are available once the Atlas shows the latest release (rules " + DATA.release.rules_version + ").");
@@ -169,7 +169,8 @@
         function send(message) {
           message.type = MESSAGE_TYPE;
           message.v = 1;
-          window.top.postMessage(message, CONFIG.atlasOrigin);
+          // Only the Atlas page that embeds the panel receives it: postMessage drops a non-matching origin.
+          CONFIG.atlasOrigins.forEach(function (origin) { window.top.postMessage(message, origin); });
         }
         $("apply").addEventListener("click", function () {
           if (!enabled || total() === 0) return;

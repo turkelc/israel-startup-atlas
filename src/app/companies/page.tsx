@@ -1,5 +1,9 @@
 import { queryCompanies } from "@/lib/queries";
 import { CompaniesExplorer } from "@/components/CompaniesExplorer";
+import type { Metadata } from "next";
+import { pageMeta } from "@/lib/site";
+
+export const metadata: Metadata = pageMeta("/companies");
 
 export const dynamic = "force-dynamic";
 

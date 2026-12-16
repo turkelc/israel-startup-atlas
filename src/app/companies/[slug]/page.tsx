@@ -21,6 +21,13 @@ import { AutoSyncWatcher } from "@/components/AutoSyncWatcher";
 import { issueFormTemplate, issueFormUrl } from "@/lib/issue-form";
 import { roundupLabel } from "@/lib/roundup";
 import { RecentEvents } from "@/components/RecentEvents";
+import type { Metadata } from "next";
+import { pageMeta } from "@/lib/site";
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params;
+  return pageMeta(`/companies/${encodeURIComponent(slug)}`);
+}
 
 export const dynamic = "force-dynamic";
 

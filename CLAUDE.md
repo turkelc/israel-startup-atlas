@@ -1,7 +1,8 @@
 # Israel Startup Atlas
 
 A free, sourced database of Israeli startups, funding rounds, acquisitions, investors (VC portfolios) and
-open jobs. Live at https://israel-startup-atlas.vercel.app; Vercel deploys every push to `main`.
+open jobs. Live at https://www.israelstartupatlas.com (the bare domain and israel-startup-atlas.vercel.app redirect
+there); Vercel deploys every push to `main`. The site address comes from `NEXT_PUBLIC_SITE_URL` (`src/lib/site.ts`).
 Full handoff notes, current data state and open items: `docs/PROJECT_CONTEXT.md`.
 
 **Core rule:** every data point links to a source. Unverifiable data is flagged or left out, never guessed.

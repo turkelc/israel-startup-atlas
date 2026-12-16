@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMeta } from "@/lib/site";
 import Link from "next/link";
 import { getSignalsPage } from "@/lib/signals-queries";
 import { SignalsWorkspace } from "@/components/SignalsWorkspace";
@@ -10,7 +11,7 @@ import { getLatestReport } from "@/lib/signals-report";
 import { issueFormTemplate } from "@/lib/issue-form";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Growth Signals for GTM Intelligence" };
+export const metadata: Metadata = { title: "Growth Signals for GTM Intelligence", ...pageMeta("/signals") };
 
 export default async function SignalsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const panelUrl = scoringEmbedUrl();

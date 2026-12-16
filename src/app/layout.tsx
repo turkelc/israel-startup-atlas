@@ -7,6 +7,7 @@ import { Navbar } from "@/components/Navbar";
 import { hasLiveSignalsBatch } from "@/lib/signals-source";
 import { DigestSubscribe } from "@/components/DigestSubscribe";
 import { digestFormUrl } from "@/lib/digest-form";
+import { SITE_DESCRIPTION, SITE_URL } from "@/lib/site";
 
 // Analytics: set NEXT_PUBLIC_GA_ID in Vercel to a Tag Manager container (GTM-XXXXXXX) or a GA4 ID (G-XXXXXXXXXX); nothing loads when empty
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID;
@@ -14,10 +15,11 @@ const GA_ID = process.env.NEXT_PUBLIC_GA_ID;
 // Pages are rebuilt from the database at most once an hour (data changes nightly)
 export const revalidate = 3600;
 
-const DESCRIPTION =
-  "Israeli startups, funding rounds, acquisitions, investors and open jobs. Every round linked to its source, updated daily.";
+const DESCRIPTION = SITE_DESCRIPTION;
 
 export const metadata: Metadata = {
+  // Absolute URLs (canonical, Open Graph, images) use the site address, on every host the site is served from.
+  metadataBase: new URL(SITE_URL),
   title: { default: "Israel Startup Atlas", template: "%s · Israel Startup Atlas" },
   description: DESCRIPTION,
   openGraph: { title: "Israel Startup Atlas", description: DESCRIPTION, images: ["/brand/primary-logo.png"], type: "website" },

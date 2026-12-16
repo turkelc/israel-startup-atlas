@@ -171,13 +171,19 @@ test("web app safety: only doGet is callable from the browser, read-only scope, 
 test("control panel: posts only to the Atlas origin, starts from validated URL weights", () => {
   const panel = fs.readFileSync(path.join(__dirname, "../webapp/src/Panel.html"), "utf8");
   const posts = [...panel.matchAll(/postMessage\(([^)]*)\)/g)].map((m) => m[1]);
-  assert.deepEqual(posts, ["message, CONFIG.atlasOrigin"], "exactly one postMessage, restricted to the Atlas origin");
+  assert.deepEqual(posts, ["message, origin"], "exactly one postMessage, restricted to the Atlas origins");
+  assert.match(panel, /CONFIG\.atlasOrigins\.forEach\(function \(origin\) \{ window\.top\.postMessage\(message, origin\); \}\)/);
   assert.ok(!/postMessage\([^)]*["']\*["']/.test(panel), "never targetOrigin *");
   assert.ok(!/addEventListener\(\s*["']message["']/.test(panel), "the panel does not accept messages");
 
   assert.equal(X.originOf("https://israel-startup-atlas.vercel.app/"), "https://israel-startup-atlas.vercel.app");
   assert.equal(X.originOf("https://Example.com:8443/x?y"), "https://example.com:8443");
   for (const bad of ["javascript:alert(1)", "", null, "//evil.com", "https://"]) assert.equal(X.originOf(bad), null, String(bad));
+  assert.deepEqual(X.atlasOrigins("https://www.israelstartupatlas.com/"),
+    ["https://www.israelstartupatlas.com", "https://israelstartupatlas.com", "https://israel-startup-atlas.vercel.app"]);
+  assert.deepEqual(X.atlasOrigins("https://staging.example/"), ["https://staging.example", ...X.ATLAS_ORIGINS], "a configured address comes first");
+  assert.deepEqual(X.atlasOrigins("javascript:alert(1)"), X.ATLAS_ORIGINS, "a bad address adds nothing");
+  assert.ok(X.ATLAS_ORIGINS.every((o) => /^https:\/\/[a-z0-9.-]+$/.test(o)), "https origins only, no wildcard");
 
   const { rules } = fixture();
   const pub = X.publishedWeights(rules, "gtm_recruitment");

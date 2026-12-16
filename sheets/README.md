@@ -28,7 +28,7 @@ sheets/
 | Key | Value |
 |---|---|
 | `GEMINI_API_KEY` | a dedicated key, restricted to the Generative Language API. **Never** put it in code or a cell |
-| `ATLAS_API_BASE` | optional, default `https://israel-startup-atlas.vercel.app` |
+| `ATLAS_API_BASE` | optional, default `https://www.israelstartupatlas.com`. Delete it if it still holds the old vercel.app address |
 | `GEMINI_MODEL` | optional, default `gemini-3.5-flash-lite` |
 | `GEMINI_MAX_CALLS_PER_RUN` / `GEMINI_MAX_CALLS_PER_DAY` | optional, default 30 / 100 |
 

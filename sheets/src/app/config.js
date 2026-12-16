@@ -20,7 +20,7 @@ var TABS = {
   subscribers: "Subscribers",
 };
 
-var DEFAULT_ATLAS_API_BASE = "https://israel-startup-atlas.vercel.app";
+var DEFAULT_ATLAS_API_BASE = "https://www.israelstartupatlas.com";
 
 function prop_(key, fallback) {
   var v = PropertiesService.getScriptProperties().getProperty(key);

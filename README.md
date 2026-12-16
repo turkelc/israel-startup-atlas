@@ -6,6 +6,10 @@
   A free, sourced map of the Israeli startup ecosystem: companies, funding rounds, acquisitions, investors and open jobs, updated daily.
 </p>
 
+<p align="center">
+  <a href="https://www.israelstartupatlas.com"><strong>www.israelstartupatlas.com</strong></a>
+</p>
+
 ---
 
 ## Why

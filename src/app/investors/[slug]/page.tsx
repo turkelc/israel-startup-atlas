@@ -5,6 +5,13 @@ import { getInvestorProfile } from "@/lib/queries";
 import { formatDate, formatUsd } from "@/lib/format";
 import { CompanyLogo } from "@/components/CompanyLogo";
 import { StatusBadge } from "@/components/StatusBadge";
+import type { Metadata } from "next";
+import { pageMeta } from "@/lib/site";
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params;
+  return pageMeta(`/investors/${encodeURIComponent(slug)}`);
+}
 
 export const dynamic = "force-dynamic";
 

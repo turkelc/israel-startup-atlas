@@ -297,6 +297,19 @@ var AtlasExplorer = (function () {
     return m ? m[1].toLowerCase() : null;
   }
 
+  /** Where the Atlas is served: the site address, the bare domain (it redirects to www) and the old Vercel address. */
+  var ATLAS_ORIGINS = ["https://www.israelstartupatlas.com", "https://israelstartupatlas.com", "https://israel-startup-atlas.vercel.app"];
+
+  /**
+   * The origins the panel may post to: the configured Atlas address first, then the known Atlas addresses. A message
+   * reaches only the page whose origin matches (postMessage drops the others), never "*".
+   */
+  function atlasOrigins(atlasBase) {
+    var out = [];
+    [originOf(atlasBase)].concat(ATLAS_ORIGINS).forEach(function (o) { if (o && out.indexOf(o) === -1) out.push(o); });
+    return out;
+  }
+
   /**
    * The panel's starting state from the iframe URL the Atlas builds (?view=panel&custom=1&rv=v1&score=…&w=id:40,…).
    * Everything is checked against the published rules; anything unexpected falls back to the published weights.
@@ -344,7 +357,7 @@ var AtlasExplorer = (function () {
   }
 
   return {
-    FORMAT_VERSION: FORMAT_VERSION, NO_FUNDING: NO_FUNDING, originOf: originOf, panelInit: panelInit, latestReport: latestReport,
+    FORMAT_VERSION: FORMAT_VERSION, NO_FUNDING: NO_FUNDING, originOf: originOf, atlasOrigins: atlasOrigins, ATLAS_ORIGINS: ATLAS_ORIGINS, panelInit: panelInit, latestReport: latestReport,
     effectiveShares: effectiveShares, weightText: weightText, adjustmentsOf: adjustmentsOf,
     parseRelease: parseRelease, buildPayload: buildPayload, jsonForHtml: jsonForHtml, chunk: chunk,
     publishedWeights: publishedWeights, rulesWithWeights: rulesWithWeights, facets: facets, rank: rank, explain: explain,

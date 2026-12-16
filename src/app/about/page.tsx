@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
+import { pageMeta } from "@/lib/site";
 import Link from "next/link";
 import { Github, Linkedin } from "lucide-react";
 
-export const metadata: Metadata = { title: "About & methodology" };
+export const metadata: Metadata = { title: "About & methodology", ...pageMeta("/about") };
 
 const STEPS = [
   {
