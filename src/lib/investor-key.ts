@@ -38,7 +38,20 @@ const CORPORATES = [
   "engie", "iberdrola", "dupont", "schreiber foods", "nike", "adidas", "lvmh", "svb",
 ];
 
+/**
+ * Short names that articles use for a known firm, matched on the whole name only ("Goldman" alone is Goldman Sachs;
+ * "Goldman Sachs Growth" stays a fund of its own). Extend by hand only.
+ */
+export const INVESTOR_SHORT_NAMES: Record<string, string> = {
+  goldman: "goldman sachs",
+};
+
 function plainName(name: string): string {
+  const p = plainText(name);
+  return INVESTOR_SHORT_NAMES[p] ?? p;
+}
+
+function plainText(name: string): string {
   return name
     .toLowerCase()
     .normalize("NFKD")

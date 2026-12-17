@@ -19,11 +19,11 @@ import { isRoundupSource, promoteAnnouncement } from "./roundup";
 import { XMLParser } from "fast-xml-parser";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { companies, fundingRounds, investors, newsSignals, roundInvestors, syncLogs } from "@/db/schema";
+import { companies, fundingRounds, newsSignals, roundInvestors, syncLogs } from "@/db/schema";
 import { fetchArticleText } from "./deal-extractor";
 import { fetchHtml } from "./logo";
 import { geminiJson, geminiSearchJson, hasGemini, searchAvailable } from "./gemini";
-import { domainOf, normalizeName, recomputeCompany } from "./ingest";
+import { domainOf, normalizeName, recomputeCompany, resolveInvestor } from "./ingest";
 import { slugify } from "./format";
 
 interface Article {
@@ -175,12 +175,41 @@ ${article.text.slice(0, 10000)}`;
       // fall through
     }
   }
-  // Heuristic fallback: "led by X", "participation from A, B and C"
-  const t = article.text;
-  const lead = t.match(/led by ([A-Z][\w&.\- ]{2,60}?)(?:,| with| and |\.|;)/)?.[1];
-  const part = t.match(/participation (?:from|of) ([^.]{3,240})\./)?.[1];
-  const others = part ? part.split(/,| and /).map((s) => s.replace(/^(existing investors?|new investors?)\s*/i, "").trim()).filter((s) => /^[A-Z]/.test(s) && s.length < 60) : [];
-  return { about_this_round: Boolean(lead || others.length), lead_investors: lead ? [lead.trim()] : [], investors: others };
+  return heuristicExtract(article.text);
+}
+
+/**
+ * Without a model: "led by X" (a description before the name is dropped: "led by Israeli venture capital firm
+ * Cyberstarts" → Cyberstarts), "participation from A, B and C", "other investors include A, B and C".
+ */
+export function heuristicExtract(t: string): Extracted {
+  const rawLead = t.match(/led by ([A-Z][\w&.\- ]{2,80}?)(?:,| with| and |\.|;)/)?.[1];
+  const lead = rawLead ? rawLead.replace(/^.*\b(?:firm|fund|investor|giant|company|group|arm)\s+(?=[A-Z])/, "").trim() : undefined;
+  const lists = [
+    t.match(/participation (?:from|of) ([^.]{3,240})\./)?.[1],
+    t.match(/\b(?:other |new |additional )?investors (?:include|including) ([^.]{3,240})\./i)?.[1],
+  ];
+  const others = lists
+    .flatMap((part) => (part ? part.replace(/,?\s+(?:alongside|as well as|along with)\s+(?:all |the )?(?:of )?(?:the )?(?:company's |its )?existing investors.*$/i, "").split(/,| and /) : []))
+    .map((s) => s.replace(/^(existing investors?|new investors?)\s*/i, "").trim())
+    .filter((s) => /^[A-Z]/.test(s) && s.length < 60);
+  return { about_this_round: Boolean(lead || others.length), lead_investors: lead ? [lead] : [], investors: [...new Set(others)] };
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The article says in so many words that this investor led the round: "led by [a description of] Name",
+ * "co-led by A and Name", "Name led / co-led / is leading the round", "Name, the lead investor". Same sentence.
+ */
+export function leadWrittenIn(text: string, name: string): boolean {
+  const n = `(?<![\\w])${escapeRe(name.trim()).replace(/\s+/g, "\\s+")}(?![\\w])`;
+  const re = [
+    new RegExp(`\\b(?:co-)?led by\\b(?:(?!\\.\\s)[^;]){0,90}?${n}`, "i"), // within the sentence; "J.P. Morgan" keeps its dots
+    new RegExp(`${n}[^.;]{0,40}?\\b(?:led|co-led|leads|is leading|was leading)\\b(?! by)`, "i"),
+    new RegExp(`\\blead investors?\\b[^.;]{0,40}?${n}|${n}[^.;]{0,40}?\\blead investors?\\b`, "i"),
+  ];
+  return re.some((r) => r.test(text));
 }
 
 /* ---------- verifying a round ---------- */
@@ -242,7 +271,10 @@ type Tally = Map<string, { name: string; lead: boolean; urls: Set<string> }>;
 type RoundRow = typeof fundingRounds.$inferSelect;
 type CompanyRow = typeof companies.$inferSelect;
 
-/** Adds the investors the model named, only those written verbatim in the article (and never the company itself). */
+/**
+ * Adds the investors the model named, only those written verbatim in the article (and never the company itself).
+ * A lead only when the article says so in words (leadWrittenIn), not on the model's say alone.
+ */
 function addVerbatim(tally: Tally, x: Extracted, a: Article, companyName: string) {
   const add = (names: string[] | undefined, lead: boolean) => {
     for (const raw of names ?? []) {
@@ -250,7 +282,7 @@ function addVerbatim(tally: Tally, x: Extracted, a: Article, companyName: string
       if (!name || !mentions(a.text, name) || slugify(name) === slugify(companyName)) continue; // verbatim only
       const k = slugify(name);
       const e = tally.get(k) ?? { name, lead: false, urls: new Set<string>() };
-      e.lead ||= lead;
+      e.lead ||= lead && leadWrittenIn(a.text, name);
       e.urls.add(a.url);
       tally.set(k, e);
     }
@@ -261,31 +293,28 @@ function addVerbatim(tally: Tally, x: Extracted, a: Article, companyName: string
 
 /** Write investors with their source counts (existing links from the first source count as one source). */
 async function writeInvestors(round: RoundRow, company: CompanyRow, tally: Tally) {
+  // Same lookup as the news events (ingest.resolveInvestor): slug, investor_aliases, then the investor key, so
+  // "Goldman" and "Goldman Sachs", or "Sequoia" and "Sequoia Capital", are one investor.
   const existing = await db.select().from(roundInvestors).where(eq(roundInvestors.roundId, round.id));
   for (const e of tally.values()) {
-
-    const slug = slugify(e.name);
-    let [inv] = await db.select().from(investors).where(eq(investors.slug, slug));
-    if (!inv) {
-      [inv] = await db
-        .insert(investors)
-        .values({ slug, name: e.name, type: /^[A-Z][a-z]+ [A-Z][a-z]+$/.test(e.name) ? "Angel / Syndicate" : "VC", hqCountry: "—", focusSectors: JSON.stringify([company.sector]) })
-        .returning();
-    }
+    const inv = await resolveInvestor(e.name, company.sector);
+    if (!inv) continue;
     const link = existing.find((l) => l.investorId === inv.id);
     const urls = [...e.urls];
     if (link) {
       const prev: string[] = link.sourceUrls ? JSON.parse(link.sourceUrls) : round.sourceUrl ? [round.sourceUrl] : [];
       const all = [...new Set([...prev, ...urls])];
-      await db
-        .update(roundInvestors)
-        .set({ isLead: link.isLead || e.lead ? 1 : 0, sourceUrls: JSON.stringify(all), sourceCount: all.length })
-        .where(eq(roundInvestors.id, link.id));
+      const isLead = link.isLead || e.lead ? 1 : 0;
+      await db.update(roundInvestors).set({ isLead, sourceUrls: JSON.stringify(all), sourceCount: all.length }).where(eq(roundInvestors.id, link.id));
+      Object.assign(link, { isLead, sourceUrls: JSON.stringify(all), sourceCount: all.length });
     } else {
-      await db.insert(roundInvestors).values({ roundId: round.id, investorId: inv.id, isLead: e.lead ? 1 : 0, sourceUrls: JSON.stringify(urls), sourceCount: urls.length });
+      const [row] = await db
+        .insert(roundInvestors)
+        .values({ roundId: round.id, investorId: inv.id, isLead: e.lead ? 1 : 0, sourceUrls: JSON.stringify(urls), sourceCount: urls.length })
+        .returning();
+      existing.push(row);
     }
   }
-
 }
 
 /**

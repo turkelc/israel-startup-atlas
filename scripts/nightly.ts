@@ -19,6 +19,7 @@ const results: Record<string, unknown> = {};
 // timeout-minutes) is the time after which no step starts, and every step is cut at the deadline, so the run's
 // record (GET /api/health) is always written. A cut step is a failed step; the next run picks up its work.
 const START = Date.now();
+const RUN_STARTED_AT = new Date(START).toISOString();
 const DEADLINE = process.env.NIGHTLY_DEADLINE_MIN ? START + Number(process.env.NIGHTLY_DEADLINE_MIN) * 60_000 : null;
 const RECORD_RESERVE_MS = 30_000;
 
@@ -89,6 +90,11 @@ async function recordStep(id: string, name: string, fn: () => Promise<unknown>) 
   if (MODE === "quick") {
     await step("news", "news feeds", () => syncNewsFeeds(), 180);
     await step("extraction", "deals and company events from news", () => extractPendingSignals(), 180);
+    // The rounds this run added: their own publisher article, read now for investors (not waiting for the full run).
+    await step("primary", "investors from the new rounds' own articles (at most 10)", async () => {
+      const { readNewRoundSources } = await import("../src/lib/source-resolve");
+      return readNewRoundSources(RUN_STARTED_AT, { deadline: Date.now() + 75_000 });
+    }, 90);
     await step("enrich", "new companies: websites, logos, career boards", () => enrichPending(10), 120);
     // No 90 s pauses here: when Google News throttles, the rest waits for the next run.
     const verifyEnd = Math.min(Date.now() + 150_000, DEADLINE ? DEADLINE - RECORD_RESERVE_MS - 20_000 : Infinity);
@@ -102,10 +108,11 @@ async function recordStep(id: string, name: string, fn: () => Promise<unknown>) 
       const { verifyPendingEvents } = await import("../src/lib/company-events");
       return verifyPendingEvents();
     }, 300);
-    // Google News links → the publisher's article (no Gemini to resolve; one model call per article for investors).
-    await step("sources", "Google News sources to publisher articles (40 rounds, largest without investors first)", async () => {
-      const { resolveGoogleNewsSources } = await import("../src/lib/source-resolve");
-      return resolveGoogleNewsSources(40, { deadline: Date.now() + 330_000 });
+    // Google News links → the publisher's article, and publisher articles of rounds without investors → investors
+    // (no Gemini to resolve; one model call per article for investors, no grounding).
+    await step("sources", "round sources: Google News links and publisher articles (40 rounds, largest without investors first)", async () => {
+      const { resolveRoundSources } = await import("../src/lib/source-resolve");
+      return resolveRoundSources(40, { deadline: Date.now() + 330_000 });
     }, 360);
     await step("overrides", "website corrections", () => applyWebsiteOverrides());
     await step("logos", "missing logos", () => backfillLogos());

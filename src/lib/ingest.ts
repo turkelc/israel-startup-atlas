@@ -144,7 +144,7 @@ export async function resolveCompany(input: {
   return { company: created, created: true };
 }
 
-async function resolveInvestor(name: string, sector: string) {
+export async function resolveInvestor(name: string, sector: string) {
   const slug = slugify(name);
   if (!slug) return null;
   const [found] = await db.select().from(investors).where(eq(investors.slug, slug));

@@ -98,9 +98,10 @@ test("nightly step: Irregular's source becomes the Ynet article, with the invest
       (13, 2, 'Pre-Seed', 1000000, '2025-01-10', 'https://www.calcalistech.com/ctechnews/article/a', NULL, '2025-01-10');
   `);
   const rounds = sqlite.prepare("SELECT id, company_id companyId, source_url sourceUrl, amount_usd amountUsd, announced_date announcedDate FROM funding_rounds").all() as never[];
-  assert.deepEqual(sourceQueue(rounds, new Set([1, 2]), new Set(), new Map()).map((r: { id: number }) => r.id), [10, 11],
-    "Google links of visible companies only, the largest first");
-  assert.deepEqual(sourceQueue(rounds, new Set([1, 2]), new Set([10]), new Map()).map((r: { id: number }) => r.id), [11, 10], "rounds without investors first");
+  const ids = (q: { kind: string; round: { id: number } }[]) => q.map((x) => `${x.kind}:${x.round.id}`);
+  assert.deepEqual(ids(sourceQueue(rounds, new Set([1, 2]), new Set(), new Map())), ["google:10", "google:11", "article:13"],
+    "Google links and publisher articles of visible companies only, the largest first");
+  assert.deepEqual(ids(sourceQueue(rounds, new Set([1, 2]), new Set([10]), new Map())), ["google:11", "article:13", "google:10"], "rounds without investors first");
 
   mockFetch((url) => {
     if (url.includes("CBMiSMALLCO")) return html("<html>sorry</html>"); // this link does not resolve
@@ -110,7 +111,8 @@ test("nightly step: Irregular's source becomes the Ynet article, with the invest
     return html("", 404);
   });
   const r = await resolveGoogleNewsSources(10);
-  assert.deepEqual({ resolved: r.resolved, failed: r.failed, investors: r.investors }, { resolved: 1, failed: 1, investors: 5 });
+  assert.deepEqual({ resolved: r.resolved, failed: r.failed, investors: r.investors, readFailed: r.readFailed }, { resolved: 1, failed: 1, investors: 5, readFailed: 1 },
+    "round 13's CTech page answers 404: tried again in 7 days");
 
   const round = sqlite.prepare("SELECT source_url FROM funding_rounds WHERE id = 10").get() as { source_url: string };
   assert.equal(round.source_url, YNET, "the publisher's article is the source");
@@ -127,7 +129,7 @@ test("nightly step: Irregular's source becomes the Ynet article, with the invest
 
   calls.length = 0;
   const again = await resolveGoogleNewsSources(10);
-  assert.equal(again.processed, 0, "resolved rounds are done; a failed one waits 7 days");
+  assert.equal(again.processed, 0, "resolved rounds are done; failed ones wait 7 days");
   assert.equal(calls.length, 0);
   const log = sqlite.prepare("SELECT message FROM sync_logs WHERE sync_type = 'source_resolve' ORDER BY id DESC LIMIT 1").get() as { message: string };
   assert.match(log.message, /^Google News sources: 0 of 0 resolved/);
