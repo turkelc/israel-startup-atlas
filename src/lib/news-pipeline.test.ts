@@ -2,9 +2,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 delete process.env.TURSO_DATABASE_URL;
 delete process.env.TURSO_AUTH_TOKEN;
+// The modules import @/db, which opens the database and adds missing columns: a temporary file, never data/il-finder.db.
+process.env.DATABASE_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "news-pipeline-test-")), "test.db");
 
 test("feeds: newest first, 100 items each; a CTech query without deal words", async () => {
   const { newestFirst, ITEMS_PER_FEED } = await import("./news-sync");

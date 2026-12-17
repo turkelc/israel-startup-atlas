@@ -145,6 +145,7 @@ export const acquisitions = sqliteTable("acquisitions", {
   exitType: text("exit_type").notNull().default("Acquisition"), // Acquisition | IPO
   summary: text("summary"),
   sourceUrl: text("source_url"),
+  otherSources: text("other_sources"), // JSON array: other articles that reported the same exit (exit-dedupe.ts)
   createdAt: text("created_at"), // when the atlas added it; null for exits added before 2026-12-15 (never guessed)
 });
 

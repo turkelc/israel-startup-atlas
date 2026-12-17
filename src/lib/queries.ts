@@ -19,7 +19,7 @@ import {
   triggerAutoSyncIfStale,
   triggerCompanyScanInBackground,
 } from "./auto-sync";
-import { safeJsonParseArray } from "./format";
+import { byPostedDate, safeJsonParseArray } from "./format";
 
 /** An investor's main industries: the most common sectors among the companies it backed (top 3). */
 function mainSectors(sectors: (string | null | undefined)[], fallback: string[]): string[] {
@@ -720,6 +720,8 @@ export async function queryJobs(filters: {
   if (filters.israelOnly) {
     jobs = jobs.filter((j) => j.isIsrael === 1);
   }
+  // Newest posting first, one list across companies; jobs without a posting date last (format.byPostedDate).
+  jobs.sort(byPostedDate);
 
   const atsEnabledCompanies = allCompanies
     .filter((c) => Boolean(c.atsProvider || c.atsBoardToken || c.careersUrl || c.website))
