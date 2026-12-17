@@ -158,7 +158,7 @@ test("workflow: quick and full modes, one at a time, full skipped when today's s
   assert.ok(30 * (3 * 11 + 32 + 1) <= 1980);
   const n = fs.readFileSync("scripts/nightly.ts", "utf8");
   const quick = n.slice(n.indexOf('if (MODE === "quick")'), n.indexOf("} else {"));
-  assert.deepEqual([...quick.matchAll(/step\("(\w+)"/g)].map((m) => m[1]), ["news", "extraction", "enrich", "verify"]);
+  assert.deepEqual([...quick.matchAll(/step\("(\w+)"/g)].map((m) => m[1]), ["news", "extraction", "primary", "enrich", "verify"]);
   const full = n.slice(n.indexOf("} else {"), n.indexOf('recordStep("record"'));
   assert.deepEqual([...full.matchAll(/step\("(\w+)"/g)].map((m) => m[1]), ["origin", "events", "sources", "overrides", "logos", "websites", "history", "boards", "jobs", "quality"]);
 });

@@ -23,6 +23,26 @@ export interface ExtractedDeal {
   extractionMode: "gemini" | "openai" | "heuristic";
 }
 
+/** The longest articleBody in the page's JSON-LD blocks (an object, an array, or an @graph), or "". */
+export function articleBodyFromJsonLd(blocks: string[]): string {
+  let best = "";
+  const visit = (v: unknown): void => {
+    if (Array.isArray(v)) return v.forEach(visit);
+    if (!v || typeof v !== "object") return;
+    const o = v as Record<string, unknown>;
+    if (typeof o.articleBody === "string" && o.articleBody.length > best.length) best = o.articleBody;
+    if (o["@graph"]) visit(o["@graph"]);
+  };
+  for (const b of blocks) {
+    try {
+      visit(JSON.parse(b));
+    } catch {
+      // a broken block
+    }
+  }
+  return best.replace(/\s+/g, " ").trim();
+}
+
 export async function fetchArticleText(url: string): Promise<{
   title: string;
   text: string;
@@ -44,13 +64,16 @@ export async function fetchArticleText(url: string): Promise<{
     }
     const html = await res.text();
     const $ = cheerio.load(html);
+    const structured = articleBodyFromJsonLd($('script[type="application/ld+json"]').map((_, el) => $(el).text()).get());
     $("script, style, nav, footer, header, aside, noscript").remove();
     const title = ($("title").text() || $("h1").first().text() || "").trim();
     const paragraphs = $("article p, main p, p")
       .map((_, el) => $(el).text().trim())
       .get()
       .filter((t) => t.length > 25);
-    const body = paragraphs.join("\n\n").slice(0, 9000);
+    // Pages that render the story with scripts (CTech) carry it only in their JSON-LD articleBody.
+    const fromParagraphs = paragraphs.join("\n\n");
+    const body = (fromParagraphs.length >= 300 || structured.length <= fromParagraphs.length ? fromParagraphs : structured).slice(0, 9000);
     return {
       title,
       text: [title, body].filter(Boolean).join("\n\n"),

@@ -88,7 +88,13 @@ portfolio_skips, company_events + company_event_sources (news events of Atlas co
   the method of the open-source googlenewsdecoder; undocumented, may change, rate-limited), else the publisher's RSS
   feed by headline. Investors written verbatim in the article are added (round-verify rule; one model call at most).
   Full run, 40 rounds a night, rounds without investors first, then the largest; the Google link stays in meta
-  (`gnews:<round id>`); a failed link is retried after 7 days, at most 3 times
+  (`gnews:<round id>`); a failed link is retried after 7 days, at most 3 times. The same queue and limit read the
+  **round's own publisher article** when the round has no investors (`primary:<round id>` in meta; roundups such as
+  the CTech 2026 lists are left out); the quick run does this at once for the rounds it has just added (≤10).
+  A lead only when the article says so ("led by", "X led", "lead investor"). `fetchArticleText` falls back to the
+  page's JSON-LD `articleBody` when the story is not in `<p>` tags (CTech). Investors are written through
+  `resolveInvestor` (slug, `investor_aliases`, investor key), so "Goldman" and "Goldman Sachs" are one investor
+  (`INVESTOR_SHORT_NAMES` in `investor-key.ts`)
 - `funding-history.ts`: earlier rounds via Gemini Search, only for companies added in the last 30 days, ≤3 a
   day, each round confirmed in its own article; skips a round if one of the same stage exists within 60 days
 - `gemini.ts` + `gemini-budget.ts`: every Gemini call goes through a spending guard with counters in `meta`
@@ -126,9 +132,9 @@ tab has an "Exit" column with Acquisition / IPO badges, no Status column), Inves
   non-GET API request (prevents vandalism)
 - GitHub Actions `.github/workflows/nightly.yml`, started by the operations sheet (Apps Script, workflow_dispatch
   with the `GITHUB_DISPATCH_TOKEN` Script Property), Israel time: **quick** at 07:00, 13:00, 19:00 (news, newest
-  first, 100 per feed → deal and company-event extraction, newest first, ≤90 headlines → enrich 10 new companies → verify 10 rounds) and
+  first, 100 per feed → deal and company-event extraction, newest first, ≤90 headlines → investors from the new rounds' own articles (≤10) → enrich 10 new companies → verify 10 rounds) and
   **full** at 03:00 (origin checks of new companies, ≤3 grounded searches → company events verification, ≤40
-  publisher pages, no Gemini, 14-day expiry → Google News sources to publisher articles (40 rounds) → website fixes → logos → unverified
+  publisher pages, no Gemini, 14-day expiry → round sources: Google News links and publisher articles of rounds without investors (40 rounds) → website fixes → logos → unverified
   websites → funding history (3 new companies) → board discovery → jobs → data quality). GitHub's own 01:17 UTC schedule (it
   started 13–19 hours late) is the fallback for full only. A failed start mails the owner at once (one mail per error
   per day; HTTP 0 points to Apps Script re-authorization) and is retried once 10 minutes later (`retryAtlasDispatch`). One concurrency group; a full run skips when today's
