@@ -120,10 +120,11 @@ ${list}`;
 export function newCompanyVisibility(
   evidence: string | null | undefined,
   s: { title: string; summary: string | null; url: string; source: string | null },
-  kind: "funding" | "acquisition" | "ipo" = "funding"
+  kind: "funding" | "acquisition" | "ipo" = "funding",
+  acquirer?: string | null
 ) {
   const text = `${s.title} ${s.summary ?? ""}`;
-  if (israeliEvidenceFound(evidence, text)) {
+  if (israeliEvidenceFound(evidence, text) && !evidenceIsNotTheTarget(evidence, text, s.source, kind, acquirer)) {
     return { newCompanyHiddenReason: null, newCompanyIsraelEvidence: `Source says "${String(evidence).trim()}": ${s.url}` };
   }
   // The outlet vouches for a company that raised or listed. An acquired company is often the foreign target of an
@@ -131,6 +132,30 @@ export function newCompanyVisibility(
   const outlet = kind === "acquisition" ? null : trustedIsraeliOutlet(s.url, s.source);
   if (outlet) return { newCompanyHiddenReason: null, newCompanyIsraelEvidence: outletEvidence(outlet, s.url) };
   return { newCompanyHiddenReason: NOT_ISRAELI_IN_SOURCE, newCompanyIsraelEvidence: null };
+}
+
+/**
+ * Evidence that says "Israeli" about someone else: the outlet's own name ("... - Israel Defense"), or, for an
+ * acquisition, the buyer ("Israeli defence company buys 51% of Cypriot drone maker Swarmly": the buyer is Israeli,
+ * the target is not). For an acquisition the evidence is the buyer when it is the buyer's name, contains it or sits
+ * right before the verb of buying.
+ */
+export function evidenceIsNotTheTarget(
+  evidence: string | null | undefined,
+  text: string,
+  outlet: string | null | undefined,
+  kind: "funding" | "acquisition" | "ipo",
+  acquirer?: string | null
+): boolean {
+  const flat = (v: string | null | undefined) => (v ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  const e = flat(evidence);
+  if (!e) return false;
+  if (outlet && flat(outlet) === e) return true;
+  if (kind !== "acquisition") return false;
+  const a = flat(acquirer);
+  if (a && (a === e || e.includes(a) || a.includes(e))) return true;
+  const at = flat(text).indexOf(e);
+  return at >= 0 && /^[\s,]*(?:\([^)]*\)\s*)?(?:to\s+)?(?:buys?|bought|acquires?|acquired|acquiring|purchases?|purchased|takes over|took over|snaps up|completes (?:the )?(?:acquisition|purchase))\b/.test(flat(text).slice(at + e.length));
 }
 
 /** Headlines sent to the model per run: at most 6 calls of 15. */
@@ -241,7 +266,7 @@ export async function extractPendingSignals(max = MAX_CANDIDATES) {
           sourceUrl: s.url,
           // An existing company is unaffected. A new one is visible when the text says it is Israeli or a trusted
           // Israeli outlet reported it; otherwise it is created hidden and its origin is searched (origin-verify.ts).
-          ...newCompanyVisibility(d.israeli_evidence, s, d.kind),
+          ...newCompanyVisibility(d.israeli_evidence, s, d.kind, d.acquirer),
         };
         const r = await ingestEvent(ev);
         if (r.status !== "skipped") {

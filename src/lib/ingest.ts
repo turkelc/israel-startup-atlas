@@ -8,6 +8,7 @@
  * from events by recomputeCompany(), so a figure is never detached from its source.
  */
 export { investorKey, investorDisplayName, INVESTOR_DISPLAY_NAMES, classifyInvestor, aliasKey } from "./investor-key";
+import { findSameExit, moreSpecificAcquirer, parseSources } from "./exit-dedupe";
 import { isRoundupSource, promoteAnnouncement } from "./roundup";
 import { isAggregatorLink } from "./outlets";
 import { normalizeRoundType, normRoundType, sameRoundKind, withReportedAs } from "./round-type";
@@ -315,13 +316,20 @@ async function ingestExit(e: DealEvent): Promise<IngestResult> {
   // valuation at the offering price, not the amount raised.
   const price = isIpo ? e.postMoneyValuationUsd ?? null : e.amountUsd ?? null;
   const existing = await db.select().from(acquisitions).where(eq(acquisitions.targetCompanyId, company.id));
-  const dup = existing.find((a) => (isIpo ? a.exitType === "IPO" : normalizeName(a.acquirerName) === normalizeName(acquirer)));
+  // Same exit: for an IPO any stored IPO; for an acquisition the same buyer, or a report within 30 days whose buyer is
+  // a description or written in Hebrew (exit-dedupe.ts). The report becomes one more source of that exit.
+  const dup = isIpo ? existing.find((a) => a.exitType === "IPO") : findSameExit(existing, { acquirerName: acquirer, announcedDate: e.announcedDate });
   if (dup) {
+    const sources = parseSources(dup.otherSources);
+    const main = !dup.sourceUrl || (isAggregatorLink(dup.sourceUrl) && !isAggregatorLink(e.sourceUrl)) ? e.sourceUrl : dup.sourceUrl;
+    for (const u of [dup.sourceUrl, e.sourceUrl]) if (u && u !== main && !sources.includes(u)) sources.push(u);
     await db
       .update(acquisitions)
       .set({
+        acquirerName: isIpo ? dup.acquirerName : moreSpecificAcquirer(dup.acquirerName, acquirer),
         priceUsd: dup.priceUsd ?? price,
-        sourceUrl: !dup.sourceUrl || (isAggregatorLink(dup.sourceUrl) && !isAggregatorLink(e.sourceUrl)) ? e.sourceUrl : dup.sourceUrl,
+        sourceUrl: main,
+        otherSources: sources.length ? JSON.stringify(sources) : dup.otherSources ?? null,
         summary: dup.summary ?? e.summary ?? null,
       })
       .where(eq(acquisitions.id, dup.id));

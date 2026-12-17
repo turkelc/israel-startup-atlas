@@ -47,6 +47,23 @@ function parseJobDate(value: string | null | undefined): Date | null {
   return d;
 }
 
+/**
+ * Jobs page order: newest posting date first, one list (not grouped by company). Jobs without a usable posting date
+ * go last, newest first by when the atlas first saw them; ties by company and title so the order is stable.
+ */
+export function byPostedDate<T extends { postedAt: string | null; firstSeenAt: string | null; title: string; companyName?: string }>(a: T, b: T): number {
+  const pa = parseJobDate(a.postedAt)?.getTime() ?? null;
+  const pb = parseJobDate(b.postedAt)?.getTime() ?? null;
+  if (pa !== null && pb !== null && pa !== pb) return pb - pa;
+  if ((pa === null) !== (pb === null)) return pa === null ? 1 : -1;
+  if (pa === null) {
+    const fa = parseJobDate(a.firstSeenAt)?.getTime() ?? 0;
+    const fb = parseJobDate(b.firstSeenAt)?.getTime() ?? 0;
+    if (fa !== fb) return fb - fa;
+  }
+  return (a.companyName ?? "").localeCompare(b.companyName ?? "") || a.title.localeCompare(b.title);
+}
+
 /** "Posted Dec 3, 2026" when the ATS gave a usable date, else "Added <date>" from when the atlas first saw it. */
 export function jobDateLabel(postedAt: string | null | undefined, firstSeenAt: string | null | undefined): string | null {
   const fmt = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });

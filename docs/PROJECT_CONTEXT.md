@@ -36,6 +36,12 @@ Helpers: `normRoundType` ("series a" → "Series A"), `sameRoundKind` (rounds of
 together, e.g. Seed + Series A, are separate rounds; same stage / "Undisclosed" / "Seed and Series A" = same).
 
 Exits: acquisitions and IPOs share the `acquisitions` table (`exit_type` 'Acquisition' | 'IPO').
+Exit dedupe (`exit-dedupe.ts`): the same buyer name is the same exit; otherwise a report of the same target within
+30 days whose buyer is a description ("Israeli defence company") or Hebrew joins the stored exit as one more source
+(`acquisitions.other_sources`, JSON) and the most specific buyer name is kept; two different named buyers stay two
+exits. For an acquisition, "Israeli" that describes the buyer or is the outlet's name is not evidence about the target
+(`news-extract.evidenceIsNotTheTarget`): such a new company is created hidden for review. Jobs page: one list,
+newest posting date first, jobs without a date last (`format.byPostedDate`).
 For an IPO, `acquirer_name` = "EXCHANGE: TICKER" (e.g. "TASE: SMSH"), `price_usd` = the company's valuation
 at the IPO price (it feeds latest valuation and exit totals; the amount raised goes in the summary), and
 `deal_status` = Closed (only completed listings are recorded). One IPO per company.
