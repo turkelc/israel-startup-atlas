@@ -140,7 +140,7 @@ tab has an "Exit" column with Acquisition / IPO badges, no Status column), Inves
   with the `GITHUB_DISPATCH_TOKEN` Script Property), Israel time: **quick** at 07:00, 13:00, 19:00 (news, newest
   first, 100 per feed → deal and company-event extraction, newest first, ≤90 headlines → investors from the new rounds' own articles (≤10) → enrich 10 new companies → verify 10 rounds) and
   **full** at 03:00 (origin checks of new companies, ≤3 grounded searches → company events verification, ≤40
-  publisher pages, no Gemini, 14-day expiry → round sources: Google News links and publisher articles of rounds without investors (40 rounds) → website fixes → logos → unverified
+  publisher pages, no Gemini, 14-day expiry → round sources: Google News links, publisher articles of rounds without investors and the stage of "Undisclosed" rounds (40 rounds; stage only when written next to the round's amount, `round-type-text.ts`, no Gemini) → website fixes → logos → unverified
   websites → funding history (3 new companies) → board discovery → jobs → data quality). GitHub's own 01:17 UTC schedule (it
   started 13–19 hours late) is the fallback for full only. A failed start mails the owner at once (one mail per error
   per day; HTTP 0 points to Apps Script re-authorization) and is retried once 10 minutes later (`retryAtlasDispatch`). One concurrency group; a full run skips when today's

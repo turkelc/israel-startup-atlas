@@ -25,6 +25,7 @@ import { fetchHtml } from "./logo";
 import { geminiJson, geminiSearchJson, hasGemini, searchAvailable } from "./gemini";
 import { domainOf, normalizeName, recomputeCompany, resolveInvestor } from "./ingest";
 import { slugify } from "./format";
+import { applyRoundTypeFromArticles, roundTypeFromArticles, roundTypeUnknown, withTypeNote } from "./round-type-text";
 
 interface Article {
   url: string;
@@ -326,6 +327,7 @@ export async function investorsFromArticle(roundId: number, article: Article): P
   if (!round) return 0;
   const [company] = await db.select().from(companies).where(eq(companies.id, round.companyId));
   if (!company) return 0;
+  await applyRoundTypeFromArticles(round.id, [article]); // a round recorded as "Undisclosed": the stage written here
   const x = await extract(article, company.name, round.amountUsd, round.announcedDate);
   if (!x?.about_this_round) return 0;
   const tally: Tally = new Map();
@@ -394,7 +396,14 @@ export async function verifyRound(roundId: number) {
     addVerbatim(tally, x, a, company.name);
     if (!amount && x.amount_musd && amountsIn(a.text).length) amount = Math.round(x.amount_musd * 1e6);
     if (!valuation && x.valuation_musd && /valu/i.test(a.text)) valuation = Math.round(x.valuation_musd * 1e6);
-    if ((!roundType || roundType === "Undisclosed") && x.round && new RegExp(x.round.replace(/[^a-z0-9 ]/gi, ""), "i").test(a.text)) roundType = x.round;
+  }
+  // The type of a round recorded as "Undisclosed": only a stage written in the matched articles, in the sentence
+  // with this round's amount (round-type-text.ts), never the model's say alone or a guess from earlier rounds.
+  let notes = round.notes;
+  const typed = roundTypeUnknown(roundType) ? roundTypeFromArticles(articles, amount) : null;
+  if (typed) {
+    roundType = typed.type;
+    notes = withTypeNote(round.notes, typed);
   }
 
   await writeInvestors(round, company, tally);
@@ -409,6 +418,7 @@ export async function verifyRound(roundId: number) {
       amountUsd: amount,
       postMoneyValuationUsd: valuation,
       roundType,
+      notes,
       verifyStatus: status,
       sourceUrl: primary.sourceUrl,
       verifySources: JSON.stringify(primary.others),
