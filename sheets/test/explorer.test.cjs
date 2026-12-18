@@ -298,7 +298,7 @@ test("panel texts: one line per profile from one map, the fixed cards note, More
   for (const key of Object.keys(rules.groups)) assert.ok(X.profileLine(key), `${key}: a new profile must add its line to PROFILE_LINES`);
   assert.equal(X.profileLine("gtm_new_profile"), "", "a missing line shows nothing, no error");
   assert.equal(X.profileLine("__proto__"), "");
-  assert.equal(X.CARDS_NOTE, "Every signal counts. Move one and the rest adjust to keep 100%.");
+  assert.equal(X.CARDS_NOTE, "Every signal counts. Weights always total 100%; event signals add or subtract points.");
   // N = every signal not on the four fixed cards, weighted and event.
   assert.deepEqual(Object.keys(rules.groups).map((k) => [k, X.moreCount(rules, k)]), [
     ["growth", 1], ["gtm_digital_advertising", 6], ["gtm_cloud_infrastructure", 5], ["gtm_recruitment", 5],
@@ -314,4 +314,124 @@ test("panel texts: one line per profile from one map, the fixed cards note, More
   assert.match(panel, /\(extra \? slider\(extra/, "no slider until a signal is chosen");
   assert.match(panel, /\.profile-line \{[^}]*font-size: 12px;[^}]*color: var\(--muted\);/, "the Atlas subtitle's style (text-xs, slate-500)");
   for (const gone of ["Additional signal", "Find companies"]) assert.ok(!panel.includes(gone), `${gone}: not hard-coded in the panel`);
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// The panel's scoring rules (Dec 2026): one test per rule.
+
+test("rule 1: with no user changes, the panel's weights score exactly like the published release", () => {
+  const { batch, rules } = fixture();
+  const S = require("../src/core/scoring.js");
+  const ctx = S.batchContext(batch.batch_date, batch.jobs_as_of);
+  let n = 0;
+  for (const key of Object.keys(rules.groups)) {
+    const init = X.panelInit(rules, { score: key, custom: "1" }); // what the panel starts with
+    assert.deepEqual(init.weights, X.publishedWeights(rules, key));
+    for (const c of batch.companies) {
+      const mine = S.scoreCompany(c.inputs, X.rulesWithWeights(rules, key, init.weights), ctx)[key];
+      assert.deepEqual([mine.score, mine.tier], [c.scores[key].score, c.scores[key].tier], `${c.slug} ${key}`);
+      n++;
+    }
+  }
+  assert.ok(n >= 20);
+});
+
+test("rule 2: a signal on no card and not chosen in More signals still counts at its weight", () => {
+  const D = require("../src/core/defaults.js");
+  const rules = D.rules();
+  const key = "gtm_digital_advertising";
+  assert.deepEqual(X.panelCards(rules, key).extra.weighted.map((g) => g.id), ["consumer"], "consumer is not on a card");
+  // The panel keeps and applies every weight of the score type, shown or not.
+  const panel = fs.readFileSync(path.join(__dirname, "../webapp/src/Panel.html"), "utf8");
+  assert.match(panel, /Object\.keys\(state\.weights\[state\.type\]\)\.forEach\(function \(id\) \{ w\[id\] = Number\(state\.weights\[state\.type\]\[id\]\); \}\);/);
+  const r = X.rulesWithWeights(rules, key, { marketing_hiring: 100 });
+  assert.equal(r.groups[key].find((g) => g.id === "consumer").weight, 10, "a weight not sent keeps its published value, never 0");
+  // Its share is never 0 when the cards move.
+  const w = { ...X.publishedWeights(rules, key), marketing_hiring: 100, funding: 100, marketing_exec: 100, international: 100 };
+  const share = (100 * w.consumer) / X.weightedTotal(w, X.adjustmentsOf(rules, key));
+  assert.ok(Math.abs(share - 2.439) < 0.001, String(share));
+  assert.equal(X.cardValues(rules, key, w).consumer.text, "3%");
+  // A company whose tagline matches "consumer" scores differently when consumer is set to 0: it counts.
+  const S = require("../src/core/scoring.js");
+  const inputs = { has_hiring_data: true, coverage_state: "covered", tagline: "Shopping app for consumers", sector: "Consumer", hiring: { jobs: 4, weighted_jobs: 4, by_function: { "Marketing & Growth": 1 }, countries: [], jobs_without_country: 4 }, exec_roles: [], events: [] };
+  const ctx = S.batchContext("2026-12-18", "2026-12-18");
+  const pub = S.scoreCompany(inputs, X.rulesWithWeights(rules, key, X.publishedWeights(rules, key)), ctx)[key];
+  const zero = S.scoreCompany(inputs, X.rulesWithWeights(rules, key, { consumer: 0 }), ctx)[key];
+  assert.ok(pub.contributions.find((g) => g.group === "consumer").points > 0, "consumer adds points at its published weight");
+  assert.notEqual(pub.score, zero.score);
+});
+
+test("rule 3: weighted signals always total 100%; one change scales every other weighted signal proportionally", () => {
+  const D = require("../src/core/defaults.js");
+  const rules = D.rules();
+  const sharesOf = (key, w) => {
+    const adj = X.adjustmentsOf(rules, key), t = X.weightedTotal(w, adj);
+    return Object.fromEntries(Object.keys(w).filter((id) => !adj[id]).map((id) => [id, (100 * w[id]) / t]));
+  };
+  for (const key of Object.keys(rules.groups)) {
+    const adj = X.adjustmentsOf(rules, key);
+    for (const w of [X.publishedWeights(rules, key), Object.fromEntries(Object.keys(adj).length ? Object.keys(X.publishedWeights(rules, key)).map((id, i) => [id, (i * 37) % 101]) : [])]) {
+      if (!X.weightedTotal(w, adj)) continue;
+      const shown = X.effectiveShares(w, adj);
+      assert.equal(Object.keys(shown).filter((id) => !adj[id]).reduce((s, id) => s + shown[id], 0), 100, `${key}: shown shares total 100`);
+    }
+  }
+  // Cloud Infrastructure, the four fixed cards at max: its four fixed cards are ALL its weighted signals (its five
+  // "More signals" are events), so 25% each is right and nothing hidden drops to 0.
+  const cloud = X.panelCards(rules, "gtm_cloud_infrastructure");
+  assert.deepEqual(cloud.extra.weighted, []);
+  const cw = { ...X.publishedWeights(rules, "gtm_cloud_infrastructure") };
+  cloud.fixed.forEach((id) => (cw[id] = 100));
+  assert.deepEqual(cloud.fixed.map((id) => X.cardValues(rules, "gtm_cloud_infrastructure", cw)[id].text), ["25%", "25%", "25%", "25%"]);
+  assert.deepEqual(cloud.extra.adjustments.map((g) => X.cardValues(rules, "gtm_cloud_infrastructure", cw)[g.id].text), ["+8 pts", "+6 pts", "+6 pts", "+5 pts", "−10 pts"], "events keep their points");
+  // Recruitment has a hidden weighted signal: it keeps its proportion.
+  const rw = { ...X.publishedWeights(rules, "gtm_recruitment") };
+  X.panelCards(rules, "gtm_recruitment").fixed.forEach((id) => (rw[id] = 100));
+  assert.ok(Math.abs(sharesOf("gtm_recruitment", rw).hr_exec - 2.439) < 0.001);
+  // Proportional fill: every other weighted signal, shown or hidden, scales by the same factor.
+  const pub = X.publishedWeights(rules, "gtm_digital_advertising");
+  const before = sharesOf("gtm_digital_advertising", pub), after = sharesOf("gtm_digital_advertising", { ...pub, marketing_hiring: 70 });
+  const ratios = Object.keys(before).filter((id) => id !== "marketing_hiring").map((id) => after[id] / before[id]);
+  assert.ok(ratios.every((r) => Math.abs(r - ratios[0]) < 1e-12) && ratios[0] < 1, ratios.join(","));
+  assert.ok(Math.abs(Object.values(after).reduce((s, v) => s + v, 0) - 100) < 1e-9);
+  // Nothing shows 0% unless the user set it to 0.
+  const tiny = { ...pub, marketing_hiring: 100, funding: 100, marketing_exec: 100, international: 100, consumer: 1 };
+  assert.equal(X.cardValues(rules, "gtm_digital_advertising", tiny).consumer.text, "<1%");
+  assert.equal(X.cardValues(rules, "gtm_digital_advertising", { ...tiny, consumer: 0 }).consumer.text, "0%");
+});
+
+test("rule 4: event bonuses and penalties are points on top of the score, outside the 100%", () => {
+  const D = require("../src/core/defaults.js");
+  const S = require("../src/core/scoring.js");
+  const rules = D.rules();
+  const key = "growth", w = X.publishedWeights(rules, key), adj = X.adjustmentsOf(rules, key);
+  assert.deepEqual(X.effectiveShares({ ...w, ev_layoff: 30 }, adj), { ...X.effectiveShares(w, adj), ev_layoff: "penalty" }, "the penalty moves no share");
+  assert.equal(X.weightedTotal({ ...w, ev_layoff: 30 }, adj), 100);
+  const { batch } = fixture();
+  const ctx = S.batchContext(batch.batch_date, batch.jobs_as_of);
+  const layoff = { id: 9, type: "layoff", date: batch.batch_date.slice(0, 10), text: "Layoffs", age_days: 0, verified_by: "atlas" };
+  let checked = 0;
+  for (const c of batch.companies) {
+    const base = S.scoreCompany({ ...c.inputs, events: [] }, X.rulesWithWeights(rules, key, w), ctx)[key].score;
+    if (base === null) continue;
+    for (const pts of [0, 10, 25]) {
+      const r = S.scoreCompany({ ...c.inputs, events: [layoff] }, X.rulesWithWeights(rules, key, { ...w, ev_layoff: pts }), ctx)[key];
+      assert.equal(r.score, Math.max(0, Math.round((base - pts) * 10) / 10), `${c.slug} −${pts}`);
+      checked++;
+    }
+  }
+  assert.ok(checked >= 6, String(checked));
+});
+
+test("rule 5: edits persist when the More signals choice changes (edit A, choose B, A keeps its value)", () => {
+  const panel = fs.readFileSync(path.join(__dirname, "../webapp/src/Panel.html"), "utf8");
+  // Weights live per score type for the whole session; choosing a signal only changes which one the card shows.
+  const onChange = panel.slice(panel.indexOf('$("cards").addEventListener("change"'), panel.indexOf("function status("));
+  assert.match(onChange, /state\.extra\[state\.type\] = e\.target\.value;/);
+  assert.ok(!/state\.weights/.test(onChange), "choosing a signal never touches a weight");
+  assert.match(panel, /types\.forEach\(function \(k\) \{ state\.weights\[k\] = X\.publishedWeights\(rules, k\); \}\);\s*state\.weights\[init\.score\] = init\.weights;/, "weights are set once, on opening");
+  const D = require("../src/core/defaults.js");
+  const rules = D.rules();
+  const w = { ...X.publishedWeights(rules, "gtm_digital_advertising"), ev_launch: 12 };
+  assert.deepEqual(X.cardValues(rules, "gtm_digital_advertising", w).ev_launch, { text: "+12 pts", was: "+5 pts", changed: true }, "A is marked (changed) in the list");
 });

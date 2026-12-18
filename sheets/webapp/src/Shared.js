@@ -333,13 +333,17 @@ var AtlasExplorer = (function () {
     return { fixed: fixed, extra: { weighted: sec.weighted.filter(rest), adjustments: sec.adjustments.filter(rest) } };
   }
 
-  /** The one value a card shows: the effective share ("38%") or the points ("+8 pts", "−10 pts"). */
+  /**
+   * The one value a card shows: the effective share ("38%") or the points ("+8 pts", "−10 pts"). A weight above 0
+   * whose share rounds to 0 shows "<1%": it still counts, and only a weight the user sets to 0 shows "0%".
+   */
   function valueText(weights, adjust, id) {
     var kind = adjust[id];
     var v = Math.max(0, Number(weights[id]) || 0);
     if (kind === "bonus") return "+" + v + " pts";
     if (kind === "penalty") return "\u2212" + v + " pts";
-    return effectiveShares(weights, adjust)[id] + "%";
+    var share = effectiveShares(weights, adjust)[id];
+    return share === 0 && v > 0 ? "<1%" : share + "%";
   }
 
   /**
@@ -393,7 +397,7 @@ var AtlasExplorer = (function () {
   }
 
   /** The fixed line under the cards, the same on every tab. */
-  var CARDS_NOTE = "Every signal counts. Move one and the rest adjust to keep 100%.";
+  var CARDS_NOTE = "Every signal counts. Weights always total 100%; event signals add or subtract points.";
 
   // ---------------------------------------------------------------------------------------------------------
   // Control panel (?view=panel), embedded on the Atlas /signals page

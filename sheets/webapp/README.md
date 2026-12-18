@@ -26,7 +26,7 @@ on phones). It has a **fixed height**, 160px on a desktop: changing a tab or a s
   fast.". It uses the Atlas subtitle's style. The texts live only in `AtlasExplorer.PROFILE_LINES`, keyed by score
   type: a new profile must add its line there (a test checks every default profile). A profile without a line shows
   none.
-- **Cards note**, fixed on every tab under the cards: "Every signal counts. Move one and the rest adjust to keep 100%."
+- **Cards note**, fixed on every tab under the cards: "Every signal counts. Weights always total 100%; event signals add or subtract points."
   (`CARDS_NOTE`).
 - **Five cards in one row.** Each card has a light frame; there are no nested boxes and no active state.
   - **Four fixed cards:** the selected score's four weighted signals with the highest published weight
@@ -38,7 +38,8 @@ on phones). It has a **fixed height**, 160px on a desktop: changing a tab or a s
     - After a choice, the border is normal, and the signal's slider and value appear as on the other cards.
     - A signal whose weight was changed is marked in the list, e.g. "Layoffs (penalty) (changed)".
     - When the panel opens with custom weights from the iframe URL, the card shows the first changed signal (`firstExtra`).
-- **Values:** only the effective share ("38%") or the points ("+8 pts", "−10 pts"). A card whose weight was moved
+- **Values:** only the effective share ("38%") or the points ("+8 pts", "−10 pts"). A weight above 0 whose share
+  rounds to 0 shows "<1%"; only a weight set to 0 shows "0%". A card whose weight was moved
   shows its published value in small grey, "(was 40%)" (`cardValues`). Other shares move with it but show no
   "(was …)". There is no total on the panel; an all-zero weighting cannot be applied.
 - **Apply weights** on the right, with a small **Reset** link under it.
