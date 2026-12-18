@@ -26,10 +26,15 @@
             <div class="seg" id="types" role="group" aria-label="Score type"></div>
           </div>
           <div class="section">
-            <span class="label">Weights</span>
+            <span class="label">Weighted signals (%)</span>
             <div id="weights"></div>
             <div class="total"><span>Relative weights, total <b id="total">0</b> <span id="total-note"></span></span><button class="btn" id="reset" type="button">Reset to published</button></div>
             <div class="hint">Weights are relative: they are scaled to 100, so only their proportions matter. A group without data for a company is left out and the rest is rescaled.</div>
+            <div id="adj-sec" hidden>
+              <span class="label adj-label">Event bonuses &amp; penalties (pts)</span>
+              <div id="adjustments"></div>
+              <div class="hint">Points added for a recent company event, or subtracted for a penalty event, on top of the weighted score. Not part of the total.</div>
+            </div>
           </div>
           <div class="section">
             <label class="label" for="sector">Sector</label>
