@@ -240,6 +240,25 @@ var AtlasExplorer = (function () {
     return out;
   }
 
+  /**
+   * The sliders of one score type in two sections: the weighted groups (relative weights, shown as % shares) and
+   * the company-event groups that add or subtract points (outside the weights). Rule order is kept in each.
+   */
+  function weightSections(rules, key) {
+    var adjust = adjustmentsOf(rules, key);
+    var groups = (rules && rules.groups && rules.groups[key]) || [];
+    return {
+      weighted: groups.filter(function (g) { return !adjust[g.id]; }),
+      adjustments: groups.filter(function (g) { return !!adjust[g.id]; }),
+    };
+  }
+
+  /** The total shown beside the sliders: the weighted groups only. Event bonuses and penalties are points, not weights. */
+  function weightedTotal(weights, adjust) {
+    adjust = adjust || {};
+    return Object.keys(weights || {}).reduce(function (s, id) { return adjust[id] ? s : s + Math.max(0, Number(weights[id]) || 0); }, 0);
+  }
+
   // ---------------------------------------------------------------------------------------------------------
   // Control panel (?view=panel), embedded on the Atlas /signals page
 
@@ -310,7 +329,7 @@ var AtlasExplorer = (function () {
 
   return {
     FORMAT_VERSION: FORMAT_VERSION, NO_FUNDING: NO_FUNDING, originOf: originOf, atlasOrigins: atlasOrigins, ATLAS_ORIGINS: ATLAS_ORIGINS, panelInit: panelInit, latestReport: latestReport,
-    effectiveShares: effectiveShares, weightText: weightText, adjustmentsOf: adjustmentsOf,
+    effectiveShares: effectiveShares, weightText: weightText, adjustmentsOf: adjustmentsOf, weightSections: weightSections, weightedTotal: weightedTotal,
     parseRelease: parseRelease, buildPayload: buildPayload, jsonForHtml: jsonForHtml, chunk: chunk,
     publishedWeights: publishedWeights, rulesWithWeights: rulesWithWeights, facets: facets, rank: rank, explain: explain,
     stageOf: stageOf, sectorOf: sectorOf,

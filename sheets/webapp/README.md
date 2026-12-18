@@ -20,7 +20,13 @@ hour) to link the deck on `/signals`. Needs a new web app deployment version aft
 
 ## Control panel on the Atlas (`?view=panel`)
 The Atlas `/signals` page embeds the same web app as a compact, horizontal control panel above the table (stacked
-on phones): score type, weight sliders side by side with a live total, **Apply weights**, **Reset to published**, and the "Built with Google Apps Script" line. It has no
+on phones): score type, the sliders in two sections, **Apply weights**, **Reset to published**, and the "Built with Google Apps Script" line.
+- **Weighted signals (%)**: the relative weights, each shown with its effective share ("35 → 35%"). The live total
+  counts these only (`AtlasExplorer.weightedTotal`).
+- **Event bonuses & penalties (pts)**: company-event groups that add or subtract points ("10 → −10 pts"); never in the total.
+- **Layout:** the sliders wrap in a grid (columns of at least 170px). Each has its label on top (at most 2 lines, with the
+  full label as a tooltip), the value on its own line, then the slider. Below 1024px the buttons move under the sliders;
+  below 640px everything is one column. It has no
 company list; the full page at the plain `/exec` URL stays as it is.
 
 - **Apply** sends `{ type: "atlas-signals-weights", v: 1, action: "apply", score, rules_version, weights }` with

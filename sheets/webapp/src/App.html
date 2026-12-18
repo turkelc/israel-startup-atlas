@@ -61,15 +61,18 @@
       return Object.keys(p).some(function (id) { return Number(w[id]) !== p[id]; });
     }
 
+    function weightHtml(g, w, p) {
+      return '<div class="weight"><div class="weight-head"><span>' + esc(g.label || g.id) + '</span><span class="val' + (Number(w[g.id]) !== p[g.id] ? " changed" : "") + '" id="v-' + esc(g.id) + '">' + esc(w[g.id]) + "</span></div>" +
+        '<input type="range" min="0" max="100" step="1" value="' + esc(w[g.id]) + '" data-group="' + esc(g.id) + '" aria-label="Weight: ' + esc(g.label || g.id) + '" /></div>';
+    }
     function renderWeights() {
-      var p = published(), w = state.weights[state.type];
-      $("weights").innerHTML = DATA.rules.groups[state.type].map(function (g) {
-        return '<div class="weight"><div class="weight-head"><span>' + esc(g.label || g.id) + '</span><span class="val' + (Number(w[g.id]) !== p[g.id] ? " changed" : "") + '" id="v-' + esc(g.id) + '">' + esc(w[g.id]) + "</span></div>" +
-          '<input type="range" min="0" max="100" step="1" value="' + esc(w[g.id]) + '" data-group="' + esc(g.id) + '" aria-label="Weight: ' + esc(g.label || g.id) + '" /></div>';
-      }).join("");
+      var p = published(), w = state.weights[state.type], sec = X.weightSections(DATA.rules, state.type);
+      $("weights").innerHTML = sec.weighted.map(function (g) { return weightHtml(g, w, p); }).join("");
+      $("adjustments").innerHTML = sec.adjustments.map(function (g) { return weightHtml(g, w, p); }).join("");
+      $("adj-sec").hidden = sec.adjustments.length === 0;
       updateTotal();
     }
-    $("weights").addEventListener("input", function (e) {
+    function onSlider(e) {
       var id = e.target.getAttribute("data-group");
       if (!id) return;
       state.weights[state.type][id] = Number(e.target.value);
@@ -78,7 +81,9 @@
       state.shown = PAGE;
       updateTotal();
       schedule();
-    });
+    }
+    $("weights").addEventListener("input", onSlider);
+    $("adjustments").addEventListener("input", onSlider);
     $("reset").addEventListener("click", function () {
       state.weights[state.type] = published();
       renderWeights();
@@ -86,7 +91,7 @@
     });
     function updateTotal() {
       var w = state.weights[state.type];
-      var t = Object.keys(w).reduce(function (s, k) { return s + Number(w[k]); }, 0);
+      var t = X.weightedTotal(w, X.adjustmentsOf(DATA.rules, state.type)); // event points are not weights
       var shares = X.effectiveShares(w, X.adjustmentsOf(DATA.rules, state.type));
       Object.keys(w).forEach(function (id) { var v = $("v-" + id); if (v) v.textContent = X.weightText(w[id], shares[id]); });
       $("total").textContent = t;

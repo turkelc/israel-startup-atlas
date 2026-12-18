@@ -212,3 +212,32 @@ test("slider labels: effective shares sum to 100 and follow the proportions", ()
     assert.equal(Object.values(X.effectiveShares(w)).reduce((s, v) => s + v, 0), 100);
   }
 });
+
+test("sliders in two sections: weighted signals (total 100) and event bonuses & penalties (points, not in the total)", () => {
+  const D = require("../src/core/defaults.js");
+  const rules = D.rules();
+  const sec = X.weightSections(rules, "gtm_digital_advertising");
+  assert.deepEqual(sec.weighted.map((g) => g.id), ["marketing_hiring", "consumer", "marketing_exec", "international", "funding"]);
+  assert.deepEqual(sec.adjustments.map((g) => g.id), ["ev_marketing_exec", "ev_launch", "ev_ads_partner", "ev_office", "ev_layoff"]);
+  for (const key of Object.keys(rules.groups)) {
+    const w = X.publishedWeights(rules, key);
+    assert.equal(X.weightedTotal(w, X.adjustmentsOf(rules, key)), 100, `${key}: was 133 for digital advertising with the events counted`);
+  }
+  assert.equal(X.weightedTotal({ a: 30, b: 0, pen: 10 }, { pen: "penalty" }), 30, "a penalty is never added as a positive weight");
+  assert.equal(X.weightText(10, "penalty"), "10 → −10 pts");
+});
+
+test("control panel layout: wrapping slider grid, label above the value, two sections, one column on phones", () => {
+  const panel = fs.readFileSync(path.join(__dirname, "../webapp/src/Panel.html"), "utf8");
+  assert.ok(!/grid-auto-flow:\s*column/.test(panel), "no single row of sliders");
+  assert.match(panel, /\.weights-grid \{[^}]*repeat\(auto-fill, minmax\(170px, 1fr\)\)/);
+  assert.match(panel, /-webkit-line-clamp: 2/, "long labels: 2 lines at most");
+  assert.match(panel, /class="w-label" title="/, "the full label as a tooltip");
+  assert.match(panel, /<span class="label">Weighted signals \(%\)<\/span>/);
+  assert.match(panel, /<span class="label">Event bonuses &amp; penalties \(pts\)<\/span>/);
+  assert.match(panel, /function total\(\) \{ return X\.weightedTotal\(/);
+  assert.match(panel, /@media \(max-width: 639px\) \{\s*\.panel-grid \{ grid-template-columns: minmax\(0, 1fr\);/);
+  assert.match(panel, /window\.addEventListener\("resize", reportHeight\)/, "the frame height follows the content");
+  const app = fs.readFileSync(path.join(__dirname, "../webapp/src/App.html"), "utf8");
+  assert.match(app, /X\.weightedTotal\(w, X\.adjustmentsOf\(DATA\.rules, state\.type\)\)/, "the full page counts the same total");
+});
