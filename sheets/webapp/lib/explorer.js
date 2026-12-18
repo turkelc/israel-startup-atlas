@@ -260,6 +260,62 @@ var AtlasExplorer = (function () {
   }
 
   // ---------------------------------------------------------------------------------------------------------
+  // Compact control panel: a fixed number of slots, each showing one signal's slider, and a summary of every signal
+
+  var SLOT_COUNT = 4;
+
+  /** A signal's name for a chip: the label without its trailing note ("Layoffs (penalty)" -> "Layoffs"). */
+  function shortLabel(g) {
+    var l = String((g && (g.label || g.id)) || "");
+    var s = l.replace(/\s*\([^()]*\)\s*$/, "").trim();
+    return s || l;
+  }
+
+  /**
+   * The signals in the slots when a score type is opened: the weighted signals with the highest published weight
+   * (rule order breaks ties), topped up with event signals when a type has fewer than SLOT_COUNT weighted ones.
+   */
+  function defaultSlots(rules, key, n) {
+    n = n || SLOT_COUNT;
+    var sec = weightSections(rules, key);
+    var ranked = sec.weighted
+      .map(function (g, i) { return { id: g.id, w: Number(g.weight) || 0, i: i }; })
+      .sort(function (a, b) { return b.w - a.w || a.i - b.i; })
+      .map(function (x) { return x.id; });
+    return ranked.concat(sec.adjustments.map(function (g) { return g.id; })).slice(0, n);
+  }
+
+  /**
+   * Put a signal into a slot. A signal is never in two slots: when it is already shown, its slot becomes the active
+   * one and nothing moves. Returns { slots, active }.
+   */
+  function assignSlot(slots, index, id) {
+    var at = slots.indexOf(id);
+    if (at !== -1) return { slots: slots.slice(), active: at };
+    var next = slots.slice();
+    if (index >= 0 && index < next.length) next[index] = id;
+    return { slots: next, active: index };
+  }
+
+  /**
+   * One chip per signal of a score type, in rule order (weighted first, then events), for the summary row:
+   * "Recent funding 25%", "New CMO / VP Marketing +8 pts", "Layoffs −10 pts". A weighted signal shows its effective
+   * share; changed = the value differs from the published weight.
+   */
+  function signalChips(rules, key, weights) {
+    var adjust = adjustmentsOf(rules, key);
+    var sec = weightSections(rules, key);
+    var pub = publishedWeights(rules, key);
+    var shares = effectiveShares(weights, adjust);
+    return sec.weighted.concat(sec.adjustments).map(function (g) {
+      var v = weights && weights[g.id] !== undefined ? Number(weights[g.id]) : pub[g.id];
+      var kind = adjust[g.id] || "weight";
+      var value = kind === "bonus" ? "+" + v + " pts" : kind === "penalty" ? "−" + v + " pts" : shares[g.id] + "%";
+      return { id: g.id, label: shortLabel(g), title: g.label || g.id, kind: kind, value: value, text: shortLabel(g) + " " + value, changed: v !== pub[g.id], published: pub[g.id] };
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------------------------
   // Control panel (?view=panel), embedded on the Atlas /signals page
 
   /** "https://host" of an http(s) URL, or null. The panel posts only to this origin. */
@@ -330,6 +386,7 @@ var AtlasExplorer = (function () {
   return {
     FORMAT_VERSION: FORMAT_VERSION, NO_FUNDING: NO_FUNDING, originOf: originOf, atlasOrigins: atlasOrigins, ATLAS_ORIGINS: ATLAS_ORIGINS, panelInit: panelInit, latestReport: latestReport,
     effectiveShares: effectiveShares, weightText: weightText, adjustmentsOf: adjustmentsOf, weightSections: weightSections, weightedTotal: weightedTotal,
+    SLOT_COUNT: SLOT_COUNT, shortLabel: shortLabel, defaultSlots: defaultSlots, assignSlot: assignSlot, signalChips: signalChips,
     parseRelease: parseRelease, buildPayload: buildPayload, jsonForHtml: jsonForHtml, chunk: chunk,
     publishedWeights: publishedWeights, rulesWithWeights: rulesWithWeights, facets: facets, rank: rank, explain: explain,
     stageOf: stageOf, sectorOf: sectorOf,

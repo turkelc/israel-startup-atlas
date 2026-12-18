@@ -227,17 +227,63 @@ test("sliders in two sections: weighted signals (total 100) and event bonuses & 
   assert.equal(X.weightText(10, "penalty"), "10 → −10 pts");
 });
 
-test("control panel layout: wrapping slider grid, label above the value, two sections, one column on phones", () => {
+test("compact panel: four slots default to the top published weights, a signal is never in two slots", () => {
+  const D = require("../src/core/defaults.js");
+  const rules = D.rules();
+  assert.equal(X.SLOT_COUNT, 4);
+  assert.deepEqual(X.defaultSlots(rules, "growth"), ["funding", "hiring", "international", "executive"]);
+  assert.deepEqual(X.defaultSlots(rules, "gtm_digital_advertising"), ["marketing_hiring", "funding", "marketing_exec", "international"], "ties keep rule order");
+  assert.deepEqual(X.defaultSlots(rules, "gtm_cloud_infrastructure"), ["eng_hiring", "funding", "infra_model", "eng_exec"]);
+  for (const key of Object.keys(rules.groups)) {
+    const slots = X.defaultSlots(rules, key);
+    assert.equal(new Set(slots).size, 4, key);
+    assert.ok(slots.every((id) => !X.adjustmentsOf(rules, key)[id]), `${key}: weighted signals by default`);
+  }
+  const few = { groups: { k: [{ id: "a", weight: 5, signal: "x" }, { id: "ev", weight: 8, signal: "event:launch" }, { id: "pen", weight: 10, signal: "event_penalty:layoff" }] } };
+  assert.deepEqual(X.defaultSlots(few, "k"), ["a", "ev", "pen"], "event signals fill the slots when there are fewer weighted ones");
+
+  const slots = ["funding", "hiring", "international", "executive"];
+  assert.deepEqual(X.assignSlot(slots, 1, "ev_layoff"), { slots: ["funding", "ev_layoff", "international", "executive"], active: 1 });
+  assert.deepEqual(X.assignSlot(slots, 0, "international"), { slots, active: 2 }, "already shown: its slot becomes active, nothing moves");
+  assert.deepEqual(slots, ["funding", "hiring", "international", "executive"], "the input is not changed");
+});
+
+test("compact panel: one chip per signal, % for weights, pts for events, changed against the published value", () => {
+  const D = require("../src/core/defaults.js");
+  const rules = D.rules();
+  const pub = X.publishedWeights(rules, "gtm_digital_advertising");
+  const chips = X.signalChips(rules, "gtm_digital_advertising", pub);
+  assert.deepEqual(chips.map((c) => c.text), [
+    "Marketing & growth hiring 35%", "Consumer-facing 10%", "CMO / VP Marketing role open 15%", "International hiring 15%", "Recent funding 25%",
+    "New CMO / VP Marketing +8 pts", "Product launch +5 pts", "Advertising / commerce partnership +5 pts", "New office or country +5 pts", "Layoffs \u221210 pts",
+  ]);
+  assert.ok(chips.every((c) => !c.changed));
+  assert.equal(chips.find((c) => c.id === "consumer").title, "Consumer-facing (inferred from tagline)", "the full label as a tooltip");
+  // Custom weights from the iframe URL: shares are recomputed over every weighted signal; changed ones are marked.
+  const init = X.panelInit(rules, { score: "growth", w: "funding:20,ev_layoff:25", custom: "1" });
+  const growth = X.signalChips(rules, "growth", init.weights);
+  assert.deepEqual(growth.map((c) => [c.text, c.changed]), [
+    ["Funding 25%", true], ["Hiring activity 44%", false], ["International hiring 19%", false], ["Open executive roles 12%", false], ["Layoffs \u221225 pts", true],
+  ]);
+  assert.equal(X.weightedTotal(init.weights, X.adjustmentsOf(rules, "growth")), 80, "the penalty is not in the total");
+  assert.equal(X.shortLabel({ id: "x", label: "Funding (stage, amount, recency)" }), "Funding");
+});
+
+test("compact panel layout: fixed height, four slots in a row (2 x 2 on phones), one sideways-scrolling summary row", () => {
   const panel = fs.readFileSync(path.join(__dirname, "../webapp/src/Panel.html"), "utf8");
-  assert.ok(!/grid-auto-flow:\s*column/.test(panel), "no single row of sliders");
-  assert.match(panel, /\.weights-grid \{[^}]*repeat\(auto-fill, minmax\(170px, 1fr\)\)/);
-  assert.match(panel, /-webkit-line-clamp: 2/, "long labels: 2 lines at most");
-  assert.match(panel, /class="w-label" title="/, "the full label as a tooltip");
-  assert.match(panel, /<span class="label">Weighted signals \(%\)<\/span>/);
-  assert.match(panel, /<span class="label">Event bonuses &amp; penalties \(pts\)<\/span>/);
+  assert.match(panel, /\.slots \{ display: grid; grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/);
+  assert.match(panel, /\.slot \{ height: 70px;/, "a slot has a fixed height");
+  assert.match(panel, /\.sig-summary \{[^}]*height: 30px;/);
+  assert.match(panel, /\.chips \{[^}]*overflow-x: auto;[^}]*white-space: nowrap;/, "the summary scrolls sideways, never wraps");
+  assert.match(panel, /@media \(max-width: 639px\) \{[\s\S]*?\.slots \{ grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\);/, "2 x 2 on phones");
+  assert.match(panel, /X\.defaultSlots\(rules, k\)/);
+  assert.match(panel, /X\.assignSlot\(slots\[state\.type\], i, id\)/);
+  assert.match(panel, /X\.signalChips\(rules, state\.type, w\)/);
+  assert.match(panel, /others\.indexOf\(g\.id\) !== -1 \? " disabled"/, "a signal shown in another slot cannot be picked");
+  assert.match(panel, /<optgroup label="Event bonuses &amp; penalties \(pts\)">/);
   assert.match(panel, /function total\(\) \{ return X\.weightedTotal\(/);
-  assert.match(panel, /@media \(max-width: 639px\) \{\s*\.panel-grid \{ grid-template-columns: minmax\(0, 1fr\);/);
-  assert.match(panel, /window\.addEventListener\("resize", reportHeight\)/, "the frame height follows the content");
+  assert.ok(!/class="summary"/.test(panel), "not the full page's wrapping .summary class");
+  assert.match(panel, /window\.addEventListener\("resize", reportHeight\)/, "the frame height still follows the content");
   const app = fs.readFileSync(path.join(__dirname, "../webapp/src/App.html"), "utf8");
   assert.match(app, /X\.weightedTotal\(w, X\.adjustmentsOf\(DATA\.rules, state\.type\)\)/, "the full page counts the same total");
 });
