@@ -5,78 +5,69 @@
     <?!= include_("Styles") ?>
     <style>
       html, body { background: #fff; }
-      .wrap.panel-wrap { max-width: none; padding: 10px 14px 8px; }
-      /* A compact panel of FIXED height: changing or adding a signal never changes its size. Score type | four signal
-         slots | actions, then one summary row of every signal (it scrolls sideways, it never wraps). Below 1024px the
-         score types go on top; below 640px the slots are 2 x 2. */
-      .panel-grid { display: grid; grid-template-columns: 196px minmax(0, 1fr) 148px; gap: 14px; align-items: start; }
-      .panel-grid > * { min-width: 0; }
-      .types-col .seg button { padding: 6px 8px; height: 31px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .slots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-      .slot { height: 70px; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; overflow: hidden; }
-      .slot.active { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
-      .slot select { height: 24px; padding: 2px 6px; font-size: 11.5px; font-weight: 600; color: var(--ink-700); text-overflow: ellipsis; }
-      .slot .val { display: block; height: 16px; margin-top: 3px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .slot .val.changed { color: var(--blue); }
-      .slot input[type="range"] { display: block; width: 100%; height: 16px; margin: 2px 0 0; }
-      .actions { display: grid; gap: 6px; }
-      .actions .btn { height: 31px; padding: 0 10px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
-      .btn.primary:hover:not(:disabled) { background: var(--blue-dark); }
-      .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-      .status { height: 28px; overflow: hidden; font-size: 10.5px; line-height: 1.3; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+      .wrap.panel-wrap { max-width: none; padding: 8px 14px 6px; }
+      /* A clean panel of FIXED height (about 140px on a desktop): score tabs on top, then one row of five cards and the
+         actions. Four cards are the top published weights; the fifth picks any other signal. Changing a signal never
+         changes the panel's size. Below 640px the four cards are 2 x 2 and the fifth is full width. */
+      .tabs-row { display: flex; align-items: center; gap: 12px; height: 30px; }
+      .tabs { display: flex; gap: 4px; flex: none; }
+      .tabs button { height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--white); color: var(--ink-700); font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+      .tabs button:hover { border-color: var(--sky); }
+      .tabs button[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: var(--white); }
+      .notice { flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .main-row { display: grid; grid-template-columns: minmax(0, 1fr) 124px; gap: 12px; margin-top: 8px; align-items: start; }
+      .cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+      .card { height: 66px; box-sizing: border-box; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; overflow: hidden; }
+      .card .name, .card select { display: block; width: 100%; height: 18px; font-size: 11.5px; font-weight: 600; color: var(--ink-700); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .card .name { line-height: 18px; }
+      .card select { padding: 0; border: 0; border-radius: 0; background: transparent; font-family: inherit; cursor: pointer; }
+      .card select:focus-visible { outline: 2px solid var(--sky); outline-offset: 1px; }
+      .card input[type="range"] { display: block; width: 100%; height: 16px; margin: 4px 0 2px; }
+      .card .val { display: block; height: 16px; line-height: 16px; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .card.extra .val-row { display: flex; align-items: baseline; gap: 6px; height: 16px; }
+      .card.extra .val { flex: none; }
+      .card .tag { flex: 1 1 auto; min-width: 0; text-align: right; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .card .was { font-size: 10.5px; font-weight: 400; color: var(--muted); margin-left: 3px; }
+      .actions { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+      .actions .btn.primary { height: 32px; padding: 0 10px; background: var(--blue); border-color: var(--blue); color: #fff; white-space: nowrap; }
+      .actions .btn.primary:hover:not(:disabled) { background: var(--blue-dark); }
+      .actions .btn.primary:disabled { opacity: 0.45; cursor: not-allowed; }
+      .reset-link { align-self: center; padding: 0; border: 0; background: none; font: inherit; font-size: 11px; color: var(--blue); cursor: pointer; }
+      .reset-link:hover:not(:disabled) { text-decoration: underline; }
+      .reset-link:disabled { color: var(--muted); cursor: default; }
+      .status { height: 14px; font-size: 10.5px; line-height: 14px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .status.ok { color: #047857; }
-      .sig-summary { display: flex; align-items: center; gap: 8px; height: 30px; margin-top: 8px; }
-      .sum-total { flex: none; font-size: 11px; color: var(--muted); white-space: nowrap; }
-      .sum-total b { font-variant-numeric: tabular-nums; color: var(--navy); }
-      .sum-total.zero b { color: #B91C1C; }
-      .chips { flex: 1 1 auto; min-width: 0; height: 30px; display: flex; align-items: center; gap: 6px; overflow-x: auto; overflow-y: hidden; white-space: nowrap; scrollbar-width: thin; }
-      .chip { flex: none; height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--white); font: inherit; font-size: 11px; line-height: 20px; color: var(--ink-700); cursor: pointer; white-space: nowrap; }
-      .chip:hover { border-color: var(--sky); }
-      .chip.shown { background: var(--blue-50); border-color: var(--blue-100); }
-      .chip.changed { color: var(--blue); border-color: var(--blue); font-weight: 700; }
-      .chip.penalty .v { color: #B91C1C; }
-      .hint-inline { text-transform: none; letter-spacing: 0; font-weight: 400; }
-      .notice { margin-top: 6px; padding: 5px 10px; border-radius: 8px; background: var(--blue-50); border: 1px solid var(--blue-100); font-size: 11px; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .stack { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--muted); line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .stack { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--muted); line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .stack a { font-weight: 600; }
-      @media (max-width: 1023px) {
-        .panel-grid { grid-template-columns: minmax(0, 1fr) 148px; }
-        .types-col { grid-column: 1 / -1; }
-        .types-col .seg { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-      }
       @media (max-width: 639px) {
-        .panel-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-        .types-col .seg { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-        .slots { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-        .actions { grid-template-columns: 1fr 1fr; }
-        .actions .status { grid-column: 1 / -1; height: 15px; -webkit-line-clamp: 1; }
+        .tabs-row { height: auto; flex-direction: column; align-items: stretch; gap: 4px; }
+        .tabs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+        .notice { height: 14px; }
+        .notice:empty { display: none; }
+        .main-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+        .cards { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+        .card.extra { grid-column: 1 / -1; }
+        .actions { flex-direction: row; align-items: center; gap: 12px; }
+        .actions .btn.primary { flex: none; width: 150px; }
+        .status { flex: 1 1 auto; min-width: 0; text-align: left; }
       }
     </style>
   </head>
   <body>
     <div class="wrap panel-wrap" id="wrap">
       <div id="panel">
-        <div class="panel-grid">
-          <div class="types-col">
-            <span class="label">Score</span>
-            <div class="seg" id="types" role="group" aria-label="Score type"></div>
-          </div>
-          <div>
-            <span class="label">Signals <span class="hint-inline" title="Pick a signal in each slot, or click one in the row below. Weighted signals are relative (shown as %); event bonuses and penalties add or subtract points.">(pick any signal per slot)</span></span>
-            <div class="slots" id="slots"></div>
-          </div>
+        <div class="tabs-row">
+          <div class="tabs" id="types" role="group" aria-label="Score type"></div>
+          <div class="notice" id="notice"></div>
+        </div>
+        <div class="main-row">
+          <div class="cards" id="cards"></div>
           <div class="actions">
             <button class="btn primary" id="apply" type="button">Apply weights</button>
-            <button class="btn" id="reset" type="button">Reset to published</button>
+            <button class="reset-link" id="reset" type="button">Reset</button>
             <div class="status" id="status" role="status" aria-live="polite"></div>
           </div>
         </div>
-        <div class="sig-summary">
-          <div class="sum-total" id="total-box" title="The weighted signals only (every one, in a slot or not), as relative weights: each counts in proportion to this total. Event bonuses and penalties are points, outside the total.">Weights total <b id="total">0</b><span id="total-note"></span></div>
-          <div class="chips" id="chips" role="group" aria-label="All signals: click one to show it in the active slot"></div>
-        </div>
-        <div class="notice" id="notice" hidden></div>
       </div>
       <div class="stack">
         Built with Google Apps Script · rules managed in Google Sheets ·
@@ -94,7 +85,7 @@
       (function () {
         var X = AtlasExplorer;
         var MESSAGE_TYPE = "atlas-signals-weights";
-        var SHORT = { growth: "Growth", gtm_digital_advertising: "Digital Advertising", gtm_cloud_infrastructure: "Cloud Infrastructure", gtm_recruitment: "Recruitment" };
+        var NAMES = { growth: "Growth", gtm_digital_advertising: "Digital Advertising", gtm_cloud_infrastructure: "Cloud Infrastructure", gtm_recruitment: "Recruitment" };
         var ORDER = ["growth", "gtm_digital_advertising", "gtm_cloud_infrastructure", "gtm_recruitment"];
         var $ = function (id) { return document.getElementById(id); };
         var esc = function (s) {
@@ -103,7 +94,7 @@
         $("rules-link").href = CONFIG.selfUrl + "?page=rules";
         $("source-link").href = CONFIG.sourceUrl;
 
-        function notice(text) { $("notice").hidden = !text; $("notice").textContent = text || ""; }
+        function notice(text) { $("notice").textContent = text || ""; $("notice").title = text || ""; }
 
         // The Atlas sizes its iframe to the panel: report the content height (and this frame's own height, so the
         // Atlas can add anything Google's wrapper shows above it). Only to the Atlas origin, only when embedded.
@@ -126,9 +117,10 @@
         var rules = DATA.rules;
         var init = CONFIG.init;
         var types = ORDER.filter(function (k) { return rules.groups[k]; });
-        var state = { type: init.score, weights: {} };
+        var state = { type: init.score, weights: {}, extra: {} };
         types.forEach(function (k) { state.weights[k] = X.publishedWeights(rules, k); });
         state.weights[init.score] = init.weights;
+        types.forEach(function (k) { state.extra[k] = X.firstExtra(rules, k, state.weights[k]); });
 
         var embedded = window.top !== window.self;
         var sameRules = !init.atlasRulesVersion || init.atlasRulesVersion === DATA.release.rules_version;
@@ -142,108 +134,74 @@
           var p = published(), w = state.weights[state.type];
           return Object.keys(p).some(function (id) { return Number(w[id]) !== p[id]; });
         }
-        // Every weighted signal counts, in a slot or not; event bonuses and penalties are points, outside the total.
+        // Not shown: the weighted signals' sum, only to refuse an all-zero weighting. Points are outside it.
         function total() { return X.weightedTotal(state.weights[state.type], X.adjustmentsOf(rules, state.type)); }
-
-        // Four fixed slots per score type; the summary row lists every signal. Nothing here changes the panel's height.
-        var slots = {}, active = 0;
-        function resetSlots() { types.forEach(function (k) { slots[k] = X.defaultSlots(rules, k); }); active = 0; }
-        resetSlots();
+        function groupOf(id) { return (rules.groups[state.type] || []).filter(function (g) { return g.id === id; })[0] || { id: id }; }
 
         $("types").innerHTML = types.map(function (k) {
-          var name = SHORT[k] || (rules.labels || {})[k] || k;
-          return '<button type="button" data-type="' + esc(k) + '" title="' + esc(name) + '" aria-pressed="' + (k === state.type) + '">' + esc(name) + "</button>";
+          return '<button type="button" data-type="' + esc(k) + '" aria-pressed="' + (k === state.type) + '">' + esc(NAMES[k] || (rules.labels || {})[k] || k) + "</button>";
         }).join("");
         $("types").addEventListener("click", function (e) {
           var b = e.target.closest("button[data-type]");
           if (!b) return;
           state.type = b.getAttribute("data-type");
-          active = 0;
           Array.prototype.forEach.call($("types").children, function (x) { x.setAttribute("aria-pressed", String(x === b)); });
-          renderSlots();
+          render();
           status("");
         });
 
-        function groupOf(id) { return (rules.groups[state.type] || []).filter(function (g) { return g.id === id; })[0]; }
-        function valText(id) {
-          var w = state.weights[state.type], shares = X.effectiveShares(w, X.adjustmentsOf(rules, state.type));
-          return X.weightText(w[id], shares[id]);
+        function slider(id, label) {
+          return '<input type="range" min="0" max="100" step="1" value="' + esc(state.weights[state.type][id]) + '" data-id="' + esc(id) + '" aria-label="Weight: ' + esc(label) + '"' + (enabled ? "" : " disabled") + " />";
         }
-        function slotHtml(id, i) {
-          var sec = X.weightSections(rules, state.type), w = state.weights[state.type], p = published();
-          var others = slots[state.type].filter(function (x, j) { return j !== i; });
+        function valHtml(v) { return esc(v.text) + (v.was ? '<span class="was">(was ' + esc(v.was) + ")</span>" : ""); }
+        function optionsHtml(vals) {
+          var c = X.panelCards(rules, state.type), sel = state.extra[state.type];
           var opt = function (g) {
-            return '<option value="' + esc(g.id) + '"' + (g.id === id ? " selected" : "") + (others.indexOf(g.id) !== -1 ? " disabled" : "") + ">" + esc(g.label || g.id) + "</option>";
+            return '<option value="' + esc(g.id) + '"' + (g.id === sel ? " selected" : "") + ">" + esc((g.label || g.id) + (vals[g.id].changed ? " (changed)" : "")) + "</option>";
           };
-          var g = groupOf(id) || { id: id };
-          return '<div class="slot' + (i === active ? " active" : "") + '" data-slot="' + i + '">' +
-            '<select data-slot="' + i + '" aria-label="Signal in slot ' + (i + 1) + '" title="' + esc(g.label || g.id) + '">' +
-            '<optgroup label="Weighted signals (%)">' + sec.weighted.map(opt).join("") + "</optgroup>" +
-            (sec.adjustments.length ? '<optgroup label="Event bonuses &amp; penalties (pts)">' + sec.adjustments.map(opt).join("") + "</optgroup>" : "") +
-            "</select>" +
-            '<span class="val' + (Number(w[id]) !== p[id] ? " changed" : "") + '" id="v-' + i + '">' + esc(valText(id)) + "</span>" +
-            '<input type="range" min="0" max="100" step="1" value="' + esc(w[id]) + '" data-slot="' + i + '" aria-label="Weight: ' + esc(g.label || g.id) + '"' + (enabled ? "" : " disabled") + " /></div>";
+          return (c.extra.weighted.length ? '<optgroup label="Weighted signals">' + c.extra.weighted.map(opt).join("") + "</optgroup>" : "") +
+            (c.extra.adjustments.length ? '<optgroup label="Event bonuses &amp; penalties">' + c.extra.adjustments.map(opt).join("") + "</optgroup>" : "");
         }
-        function renderSlots() {
-          $("slots").innerHTML = slots[state.type].map(slotHtml).join("");
-          update();
-        }
-        function setActive(i) {
-          active = i;
-          Array.prototype.forEach.call($("slots").children, function (el, j) { el.classList.toggle("active", j === i); });
-        }
-        function show(id, i) {
-          var r = X.assignSlot(slots[state.type], i, id);
-          slots[state.type] = r.slots;
-          active = r.active;
-          renderSlots();
-        }
-        $("slots").addEventListener("focusin", function (e) {
-          var el = e.target.closest("[data-slot]");
-          if (el) setActive(Number(el.getAttribute("data-slot")));
-        });
-        $("slots").addEventListener("mousedown", function (e) {
-          var el = e.target.closest(".slot");
-          if (el) setActive(Number(el.getAttribute("data-slot")));
-        });
-        $("slots").addEventListener("change", function (e) {
-          if (e.target.tagName !== "SELECT") return;
-          show(e.target.value, Number(e.target.getAttribute("data-slot")));
-          var sel = $("slots").querySelector('select[data-slot="' + active + '"]');
-          if (sel) sel.focus();
-        });
-        $("slots").addEventListener("input", function (e) {
-          if (e.target.type !== "range") return;
-          var i = Number(e.target.getAttribute("data-slot")), id = slots[state.type][i];
-          state.weights[state.type][id] = Number(e.target.value);
-          update();
-          status("");
-        });
-        $("chips").addEventListener("click", function (e) {
-          var b = e.target.closest("button[data-id]");
-          if (b) show(b.getAttribute("data-id"), active);
-        });
-
-        function update() {
-          var t = total(), w = state.weights[state.type], p = published();
-          slots[state.type].forEach(function (id, i) {
-            var v = $("v-" + i);
-            if (!v) return;
-            v.textContent = valText(id);
-            v.className = "val" + (Number(w[id]) !== p[id] ? " changed" : "");
+        function render() {
+          var c = X.panelCards(rules, state.type), vals = X.cardValues(rules, state.type, state.weights[state.type]);
+          var html = c.fixed.map(function (id) {
+            var g = groupOf(id), label = g.label || id;
+            return '<div class="card"><span class="name" title="' + esc(label) + '">' + esc(label) + "</span>" + slider(id, label) +
+              '<span class="val" data-val="' + esc(id) + '">' + valHtml(vals[id]) + "</span></div>";
           });
-          var shown = slots[state.type];
-          $("chips").innerHTML = X.signalChips(rules, state.type, w).map(function (c) {
-            return '<button type="button" class="chip ' + c.kind + (c.changed ? " changed" : "") + (shown.indexOf(c.id) !== -1 ? " shown" : "") + '" data-id="' + esc(c.id) +
-              '" title="' + esc(c.title + (c.changed ? " (published: " + c.published + ")" : "")) + '">' + esc(c.label) + ' <span class="v">' + esc(c.value) + "</span></button>";
-          }).join("");
-          $("total").textContent = t;
-          $("total-note").textContent = t === 0 ? " (set one)" : "";
-          $("total-box").className = "sum-total" + (t === 0 ? " zero" : "");
+          var extra = state.extra[state.type];
+          if (extra) {
+            var eg = groupOf(extra);
+            html.push('<div class="card extra"><select id="extra" aria-label="Additional signal" title="Additional signal: ' + esc(eg.label || extra) + '">' + optionsHtml(vals) + "</select>" +
+              slider(extra, eg.label || extra) + '<div class="val-row"><span class="val" data-val="' + esc(extra) + '">' + valHtml(vals[extra]) + '</span><span class="tag">Additional signal</span></div></div>');
+          }
+          $("cards").innerHTML = html.join("");
+          update();
+        }
+        function update() {
+          var vals = X.cardValues(rules, state.type, state.weights[state.type]);
+          Array.prototype.forEach.call($("cards").querySelectorAll("[data-val]"), function (el) { el.innerHTML = valHtml(vals[el.getAttribute("data-val")]); });
+          var sel = $("extra");
+          if (sel) sel.innerHTML = optionsHtml(vals);
+          var t = total();
           $("apply").disabled = !enabled || t === 0;
           $("reset").disabled = !enabled;
+          if (enabled && t === 0) status("Set at least one weighted signal above 0.", true);
         }
-        function status(text) { $("status").textContent = text; $("status").className = "status" + (text ? " ok" : ""); }
+        $("cards").addEventListener("input", function (e) {
+          var id = e.target.getAttribute("data-id");
+          if (!id) return;
+          state.weights[state.type][id] = Number(e.target.value);
+          status("");
+          update();
+        });
+        $("cards").addEventListener("change", function (e) {
+          if (e.target.id !== "extra") return;
+          state.extra[state.type] = e.target.value;
+          render();
+          if ($("extra")) $("extra").focus();
+        });
+        function status(text, warn) { $("status").textContent = text; $("status").title = text; $("status").className = "status" + (text && !warn ? " ok" : ""); }
 
         function send(message) {
           message.type = MESSAGE_TYPE;
@@ -256,18 +214,17 @@
           var w = {};
           Object.keys(state.weights[state.type]).forEach(function (id) { w[id] = Number(state.weights[state.type][id]); });
           send({ action: "apply", score: state.type, rules_version: DATA.release.rules_version, weights: w });
-          status(isChanged() ? "Applied: the table shows your weights." : "Applied: these are the published weights.");
+          status(isChanged() ? "Applied: your weights." : "Applied: published weights.");
         });
         $("reset").addEventListener("click", function () {
           if (!enabled) return;
-          types.forEach(function (k) { state.weights[k] = X.publishedWeights(rules, k); });
-          resetSlots();
-          renderSlots();
+          types.forEach(function (k) { state.weights[k] = X.publishedWeights(rules, k); state.extra[k] = X.firstExtra(rules, k, state.weights[k]); });
+          render();
           send({ action: "reset" });
           status("Back to the official scores.");
         });
 
-        renderSlots();
+        render();
       })();
     </script>
   </body>
