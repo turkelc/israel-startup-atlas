@@ -144,12 +144,26 @@ var AtlasExplorer = (function () {
     return w;
   }
 
+  /**
+   * The most points one event signal may add or subtract, as in the published rules (AtlasScoring.MAX_EVENT_POINTS;
+   * a test keeps the two equal). Kept here too because the Apps Script server loads this file without scoring.js.
+   */
+  var EVENT_MAX_POINTS = 30;
+
+  /** True for an event bonus or penalty group ("event:…" / "event_penalty:…"): points, capped at EVENT_MAX_POINTS. */
+  function isEventGroup(g) {
+    var sig = String((g && g.signal) || "").trim();
+    return sig.indexOf("event:") === 0 || sig.indexOf("event_penalty:") === 0;
+  }
+
   /** The rules with one score type only and the visitor's weights (missing ids keep the published weight). */
   function rulesWithWeights(rules, key, weights) {
     var groups = {};
     groups[key] = (rules.groups[key] || []).map(function (g) {
       var w = weights && weights[g.id] !== undefined ? Number(weights[g.id]) : Number(g.weight);
-      return { id: g.id, label: g.label, signal: g.signal, weight: isNaN(w) || w < 0 ? 0 : w };
+      w = isNaN(w) || w < 0 ? 0 : w;
+      if (isEventGroup(g)) w = Math.min(w, EVENT_MAX_POINTS); // never more points than the rules allow
+      return { id: g.id, label: g.label, signal: g.signal, weight: w };
     });
     return { version: rules.version, functions: rules.functions, params: rules.params, labels: rules.labels, groups: groups };
   }
@@ -333,13 +347,17 @@ var AtlasExplorer = (function () {
     return { fixed: fixed, extra: { weighted: sec.weighted.filter(rest), adjustments: sec.adjustments.filter(rest) } };
   }
 
-  /** The one value a card shows: the effective share ("38%") or the points ("+8 pts", "−10 pts"). */
+  /**
+   * The one value a card shows: the effective share ("38%") or the points ("+8 pts", "−10 pts"). A weight above 0
+   * whose share rounds to 0 shows "<1%": it still counts, and only a weight the user sets to 0 shows "0%".
+   */
   function valueText(weights, adjust, id) {
     var kind = adjust[id];
     var v = Math.max(0, Number(weights[id]) || 0);
     if (kind === "bonus") return "+" + v + " pts";
     if (kind === "penalty") return "\u2212" + v + " pts";
-    return effectiveShares(weights, adjust)[id] + "%";
+    var share = effectiveShares(weights, adjust)[id];
+    return share === 0 && v > 0 ? "<1%" : share + "%";
   }
 
   /**
@@ -361,13 +379,39 @@ var AtlasExplorer = (function () {
     return out;
   }
 
-  /** The "Additional signal" card's signal on opening: the first changed one (custom URL weights), else the first. */
+  /**
+   * The "More signals" card's signal on opening: the first changed one (custom weights from the iframe URL), so a
+   * changed weight is never hidden; otherwise null, and the card waits for a choice ("Choose one to adjust").
+   */
   function firstExtra(rules, key, weights) {
     var c = panelCards(rules, key), list = c.extra.weighted.concat(c.extra.adjustments);
     var vals = cardValues(rules, key, weights);
     var changed = list.filter(function (g) { return vals[g.id].changed; })[0];
-    return changed ? changed.id : list.length ? list[0].id : null;
+    return changed ? changed.id : null;
   }
+
+  /** How many signals the "More signals (N)" card offers: every signal not on a fixed card, weighted and event. */
+  function moreCount(rules, key) {
+    var c = panelCards(rules, key);
+    return c.extra.weighted.length + c.extra.adjustments.length;
+  }
+
+  /**
+   * The line under the score tabs, one per score type (profile). The only place these texts live: a new score type
+   * adds its line here (the tests check every default profile has one). A profile without a line shows none.
+   */
+  var PROFILE_LINES = {
+    growth: "Find companies that just raised and are scaling fast.",
+    gtm_digital_advertising: "Find companies about to spend on marketing and ads.",
+    gtm_cloud_infrastructure: "Find companies building tech that needs cloud and AI capacity.",
+    gtm_recruitment: "Find companies hiring the most, right now.",
+  };
+  function profileLine(key) {
+    return Object.prototype.hasOwnProperty.call(PROFILE_LINES, key) ? PROFILE_LINES[key] : "";
+  }
+
+  /** The fixed line under the cards, the same on every tab. */
+  var CARDS_NOTE = "Every signal counts. Weights always total 100%; event signals add or subtract points.";
 
   // ---------------------------------------------------------------------------------------------------------
   // Control panel (?view=panel), embedded on the Atlas /signals page
@@ -402,11 +446,13 @@ var AtlasExplorer = (function () {
     var weights = publishedWeights(rules, score);
     var custom = false;
     if (String(p.score) === score && /^[A-Za-z0-9_]{1,40}:\d{1,3}(,[A-Za-z0-9_]{1,40}:\d{1,3}){0,19}$/.test(String(p.w || ""))) {
-      var next = {}, ok = true;
+      var next = {}, ok = true, adjust = adjustmentsOf(rules, score);
       Object.keys(weights).forEach(function (id) { next[id] = weights[id]; });
       String(p.w).split(",").forEach(function (part) {
         var kv = part.split(":"), v = Number(kv[1]);
-        if (!Object.prototype.hasOwnProperty.call(weights, kv[0]) || v > 100) ok = false;
+        if (!Object.prototype.hasOwnProperty.call(weights, kv[0])) ok = false;
+        else if (adjust[kv[0]]) next[kv[0]] = Math.min(v, EVENT_MAX_POINTS); // an event above the cap is clamped, not rejected
+        else if (v > 100) ok = false;
         else next[kv[0]] = v;
       });
       var total = Object.keys(next).reduce(function (s, k) { return s + next[k]; }, 0);
@@ -440,7 +486,9 @@ var AtlasExplorer = (function () {
   return {
     FORMAT_VERSION: FORMAT_VERSION, NO_FUNDING: NO_FUNDING, originOf: originOf, atlasOrigins: atlasOrigins, ATLAS_ORIGINS: ATLAS_ORIGINS, panelInit: panelInit, latestReport: latestReport,
     effectiveShares: effectiveShares, weightText: weightText, adjustmentsOf: adjustmentsOf, weightSections: weightSections, weightedTotal: weightedTotal,
+    EVENT_MAX_POINTS: EVENT_MAX_POINTS, isEventGroup: isEventGroup,
     FIXED_CARDS: FIXED_CARDS, topSignals: topSignals, panelCards: panelCards, valueText: valueText, cardValues: cardValues, firstExtra: firstExtra,
+    moreCount: moreCount, PROFILE_LINES: PROFILE_LINES, profileLine: profileLine, CARDS_NOTE: CARDS_NOTE,
     parseRelease: parseRelease, buildPayload: buildPayload, jsonForHtml: jsonForHtml, chunk: chunk,
     publishedWeights: publishedWeights, rulesWithWeights: rulesWithWeights, facets: facets, rank: rank, explain: explain,
     stageOf: stageOf, sectorOf: sectorOf,

@@ -490,6 +490,9 @@ var AtlasScoring = (function () {
   // ---------------------------------------------------------------------------------------------------------
   // Rule validation (before publishing a draft)
 
+  /** The most points one event signal may add or subtract: the published rules and every custom weight (panel, URL). */
+  var MAX_EVENT_POINTS = 30;
+
   var KNOWN_SIGNALS = ["funding_strength", "recent_funding", "hiring_activity", "open_jobs", "hiring", "function_breadth", "countries_abroad", "exec_role", "sector", "tagline", "event", "event_penalty"];
   var EVENT_TYPES = ["executive_appointment", "office_opening", "hiring_plan", "product_launch", "partnership", "company_acquisition", "layoff"];
 
@@ -517,7 +520,7 @@ var AtlasScoring = (function () {
       groups.forEach(function (g) {
         var adj = isAdjustment(g.signal);
         if (typeof g.weight !== "number" || isNaN(g.weight) || g.weight < 0) errors.push(key + "/" + g.id + ": weight must be a number ≥ 0");
-        else if (adj && g.weight > 30) errors.push(key + "/" + g.id + ": an event adjustment can move a score by at most 30 points");
+        else if (adj && g.weight > MAX_EVENT_POINTS) errors.push(key + "/" + g.id + ": an event adjustment can move a score by at most " + MAX_EVENT_POINTS + " points");
         else if (!adj) sum += g.weight;
         if (adj && /\s+OR\s+/.test(String(g.signal))) errors.push(key + "/" + g.id + ": an event signal cannot be combined with OR");
         if (ids[g.id]) errors.push(key + ": duplicate group id " + g.id);
@@ -591,7 +594,7 @@ var AtlasScoring = (function () {
     logNorm: logNorm, recency: recency, monthsBetween: monthsBetween, parseDate: parseDate,
     buildCompanyInputs: buildCompanyInputs, evalExpression: evalExpression, scoreGroups: scoreGroups, scoreCompany: scoreCompany, batchContext: batchContext, coverageLabel: coverageLabel,
     scoreBatch: scoreBatch, compareBatches: compareBatches, validateRules: validateRules, KNOWN_SIGNALS: KNOWN_SIGNALS,
-    eventInputs: eventInputs, isAdjustment: isAdjustment, EVENT_TYPES: EVENT_TYPES,
+    eventInputs: eventInputs, isAdjustment: isAdjustment, EVENT_TYPES: EVENT_TYPES, MAX_EVENT_POINTS: MAX_EVENT_POINTS,
   };
 })();
 

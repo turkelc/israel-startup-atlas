@@ -6,17 +6,25 @@
     <style>
       html, body { background: #fff; }
       .wrap.panel-wrap { max-width: none; padding: 8px 14px 6px; }
-      /* A clean panel of FIXED height (about 140px on a desktop): score tabs on top, then one row of five cards and the
-         actions. Four cards are the top published weights; the fifth picks any other signal. Changing a signal never
-         changes the panel's size. Below 640px the four cards are 2 x 2 and the fifth is full width. */
+      /* A clean panel of FIXED height (about 160px on a desktop): score tabs; the profile's line (with the "More signals"
+         label above the fifth card); one row of five cards and the actions; the cards note and the stack line. Four
+         cards are the top published weights; the fifth picks any other signal. Changing a tab or a signal never changes
+         the panel's size. Below 640px the four cards are 2 x 2 and the fifth is full width under its label. */
       .tabs-row { display: flex; align-items: center; gap: 12px; height: 30px; }
       .tabs { display: flex; gap: 4px; flex: none; }
       .tabs button { height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--white); color: var(--ink-700); font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
       .tabs button:hover { border-color: var(--sky); }
       .tabs button[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: var(--white); }
       .notice { flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .main-row { display: grid; grid-template-columns: minmax(0, 1fr) 124px; gap: 12px; margin-top: 8px; align-items: start; }
-      .cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+      .main-row { display: grid; grid-template-columns: minmax(0, 1fr) 124px; gap: 12px; margin-top: 4px; align-items: start; }
+      .cards {
+        display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px 8px;
+        grid-template-areas: "line line line line more" "c1 c2 c3 c4 c5";
+      }
+      /* The same style as the Atlas subtitle above the panel (text-xs, slate-500). */
+      .profile-line { grid-area: line; height: 16px; font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .more-label { grid-area: more; height: 16px; align-self: end; font-size: 11px; font-weight: 600; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .c1 { grid-area: c1; } .c2 { grid-area: c2; } .c3 { grid-area: c3; } .c4 { grid-area: c4; } .c5 { grid-area: c5; }
       .card { height: 66px; box-sizing: border-box; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; overflow: hidden; }
       .card .name, .card select { display: block; width: 100%; height: 18px; font-size: 11.5px; font-weight: 600; color: var(--ink-700); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .card .name { line-height: 18px; }
@@ -24,11 +32,10 @@
       .card select:focus-visible { outline: 2px solid var(--sky); outline-offset: 1px; }
       .card input[type="range"] { display: block; width: 100%; height: 16px; margin: 4px 0 2px; }
       .card .val { display: block; height: 16px; line-height: 16px; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .card.extra .val-row { display: flex; align-items: baseline; gap: 6px; height: 16px; }
-      .card.extra .val { flex: none; }
-      .card .tag { flex: 1 1 auto; min-width: 0; text-align: right; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .card.extra.empty { border-style: dashed; }
+      .card.extra.empty select { color: var(--muted); font-weight: 500; }
       .card .was { font-size: 10.5px; font-weight: 400; color: var(--muted); margin-left: 3px; }
-      .actions { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+      .actions { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding-top: 20px; }
       .actions .btn.primary { height: 32px; padding: 0 10px; background: var(--blue); border-color: var(--blue); color: #fff; white-space: nowrap; }
       .actions .btn.primary:hover:not(:disabled) { background: var(--blue-dark); }
       .actions .btn.primary:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -37,7 +44,9 @@
       .reset-link:disabled { color: var(--muted); cursor: default; }
       .status { height: 14px; font-size: 10.5px; line-height: 14px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .status.ok { color: #047857; }
-      .stack { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--muted); line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .foot { display: flex; align-items: baseline; gap: 16px; height: 16px; margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--line); }
+      .cards-note { flex: none; font-size: 11px; line-height: 16px; color: var(--muted); white-space: nowrap; }
+      .stack { flex: 1 1 auto; min-width: 0; text-align: right; font-size: 10.5px; color: var(--muted); line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .stack a { font-weight: 600; }
       @media (max-width: 639px) {
         .tabs-row { height: auto; flex-direction: column; align-items: stretch; gap: 4px; }
@@ -45,11 +54,15 @@
         .notice { height: 14px; }
         .notice:empty { display: none; }
         .main-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-        .cards { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-        .card.extra { grid-column: 1 / -1; }
-        .actions { flex-direction: row; align-items: center; gap: 12px; }
+        .cards { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "line line" "c1 c2" "c3 c4" "more more" "c5 c5"; }
+        .profile-line { height: 32px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+        .more-label { margin-top: 2px; }
+        .actions { flex-direction: row; align-items: center; gap: 12px; padding-top: 0; }
         .actions .btn.primary { flex: none; width: 150px; }
         .status { flex: 1 1 auto; min-width: 0; text-align: left; }
+        .foot { flex-direction: column; align-items: stretch; gap: 0; height: 48px; }
+        .cards-note { flex: none; height: 32px; white-space: normal; }
+        .stack { text-align: left; }
       }
     </style>
   </head>
@@ -69,9 +82,12 @@
           </div>
         </div>
       </div>
-      <div class="stack">
-        Built with Google Apps Script · rules managed in Google Sheets ·
-        <a id="rules-link" href="#">Published rules</a> · <a id="source-link" href="#">Source code</a>
+      <div class="foot">
+        <div class="cards-note" id="cards-note"></div>
+        <div class="stack">
+          Built with Google Apps Script · rules managed in Google Sheets ·
+          <a id="rules-link" href="#">Published rules</a> · <a id="source-link" href="#">Source code</a>
+        </div>
       </div>
     </div>
     <script>
@@ -92,6 +108,7 @@
           return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; });
         };
         $("rules-link").href = CONFIG.selfUrl + "?page=rules";
+        $("cards-note").textContent = DATA.ok ? X.CARDS_NOTE : "";
         $("source-link").href = CONFIG.sourceUrl;
 
         function notice(text) { $("notice").textContent = text || ""; $("notice").title = text || ""; }
@@ -150,30 +167,38 @@
           status("");
         });
 
+        // Weighted signals 0–100 (relative weights); event bonuses and penalties 0–30 points, as in the published rules.
         function slider(id, label) {
-          return '<input type="range" min="0" max="100" step="1" value="' + esc(state.weights[state.type][id]) + '" data-id="' + esc(id) + '" aria-label="Weight: ' + esc(label) + '"' + (enabled ? "" : " disabled") + " />";
+          var max = X.adjustmentsOf(rules, state.type)[id] ? X.EVENT_MAX_POINTS : 100;
+          return '<input type="range" min="0" max="' + max + '" step="1" value="' + esc(Math.min(state.weights[state.type][id], max)) + '" data-id="' + esc(id) + '" aria-label="Weight: ' + esc(label) + '"' + (enabled ? "" : " disabled") + " />";
         }
         function valHtml(v) { return esc(v.text) + (v.was ? '<span class="was">(was ' + esc(v.was) + ")</span>" : ""); }
         function optionsHtml(vals) {
           var c = X.panelCards(rules, state.type), sel = state.extra[state.type];
+          // Nothing chosen yet: a placeholder that is not one of the choices.
+          var none = sel ? "" : '<option value="" selected disabled hidden>Choose one to adjust</option>';
           var opt = function (g) {
             return '<option value="' + esc(g.id) + '"' + (g.id === sel ? " selected" : "") + ">" + esc((g.label || g.id) + (vals[g.id].changed ? " (changed)" : "")) + "</option>";
           };
-          return (c.extra.weighted.length ? '<optgroup label="Weighted signals">' + c.extra.weighted.map(opt).join("") + "</optgroup>" : "") +
+          return none + (c.extra.weighted.length ? '<optgroup label="Weighted signals">' + c.extra.weighted.map(opt).join("") + "</optgroup>" : "") +
             (c.extra.adjustments.length ? '<optgroup label="Event bonuses &amp; penalties">' + c.extra.adjustments.map(opt).join("") + "</optgroup>" : "");
         }
         function render() {
           var c = X.panelCards(rules, state.type), vals = X.cardValues(rules, state.type, state.weights[state.type]);
-          var html = c.fixed.map(function (id) {
+          var line = X.profileLine(state.type);
+          var html = ['<div class="profile-line" title="' + esc(line) + '">' + esc(line) + "</div>"];
+          c.fixed.forEach(function (id, i) {
             var g = groupOf(id), label = g.label || id;
-            return '<div class="card"><span class="name" title="' + esc(label) + '">' + esc(label) + "</span>" + slider(id, label) +
-              '<span class="val" data-val="' + esc(id) + '">' + valHtml(vals[id]) + "</span></div>";
+            html.push('<div class="card c' + (i + 1) + '"><span class="name" title="' + esc(label) + '">' + esc(label) + "</span>" + slider(id, label) +
+              '<span class="val" data-val="' + esc(id) + '">' + valHtml(vals[id]) + "</span></div>");
           });
-          var extra = state.extra[state.type];
-          if (extra) {
-            var eg = groupOf(extra);
-            html.push('<div class="card extra"><select id="extra" aria-label="Additional signal" title="Additional signal: ' + esc(eg.label || extra) + '">' + optionsHtml(vals) + "</select>" +
-              slider(extra, eg.label || extra) + '<div class="val-row"><span class="val" data-val="' + esc(extra) + '">' + valHtml(vals[extra]) + '</span><span class="tag">Additional signal</span></div></div>');
+          var n = X.moreCount(rules, state.type);
+          if (n > 0) {
+            var extra = state.extra[state.type], eg = extra ? groupOf(extra) : null;
+            html.push('<div class="more-label">More signals (' + n + ")</div>");
+            html.push('<div class="card extra c5' + (extra ? "" : " empty") + '"><select id="extra" aria-label="More signals (' + n + ')"' +
+              (eg ? ' title="' + esc(eg.label || extra) + '"' : "") + ">" + optionsHtml(vals) + "</select>" +
+              (extra ? slider(extra, eg.label || extra) + '<span class="val" data-val="' + esc(extra) + '">' + valHtml(vals[extra]) + "</span>" : "") + "</div>");
           }
           $("cards").innerHTML = html.join("");
           update();
