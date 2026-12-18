@@ -30,9 +30,9 @@ on phones). It has a **fixed height**, about 150px on a desktop: changing a sign
     card. A signal whose weight was changed is marked in the list, e.g. "Layoffs (penalty) (changed)". When the
     panel opens, this card shows the first changed signal (custom weights from the iframe URL), or else the first in
     the list (`firstExtra`).
-- **Values:** only the effective share ("38%") or the points ("+8 pts", "−10 pts"). A value that differs from the
-  published one shows a small grey "(was 40%)" (`cardValues`). Moving one weight changes the other shares too, so
-  they show "(was …)" as well. There is no total on the panel; an all-zero weighting cannot be applied.
+- **Values:** only the effective share ("38%") or the points ("+8 pts", "−10 pts"). A card whose weight was moved
+  shows its published value in small grey, "(was 40%)" (`cardValues`). Other shares move with it but show no
+  "(was …)". There is no total on the panel; an all-zero weighting cannot be applied.
 - **Apply weights** on the right, with a small **Reset** link under it.
 - **Phones (below 640px):** the four cards are 2 × 2, the additional card is full width, and the tabs are 2 × 2. It has no
 company list; the full page at the plain `/exec` URL stays as it is.

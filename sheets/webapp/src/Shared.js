@@ -343,9 +343,9 @@ var AtlasExplorer = (function () {
   }
 
   /**
-   * Every signal's value for the cards: { id: { text, was, changed } }. was = the published value when the shown value
-   * differs from it ("(was 40%)"); changed = its weight was moved away from the published weight (the drop-down marks
-   * it). A share can differ without its own weight changing, when another weight moved.
+   * Every signal's value for the cards: { id: { text, was, changed } }. changed = its weight was moved away from the
+   * published weight (the drop-down marks it); was = the published value ("(was 40%)"), only for a changed signal.
+   * Another signal's share moves when one weight moves, but it shows no "(was …)": only the card that was set does.
    */
   function cardValues(rules, key, weights) {
     var adjust = adjustmentsOf(rules, key);
@@ -355,7 +355,8 @@ var AtlasExplorer = (function () {
     var out = {};
     Object.keys(pub).forEach(function (id) {
       var text = valueText(w, adjust, id), before = valueText(pub, adjust, id);
-      out[id] = { text: text, was: text === before ? null : before, changed: w[id] !== pub[id] };
+      var changed = w[id] !== pub[id];
+      out[id] = { text: text, was: changed && text !== before ? before : null, changed: changed };
     });
     return out;
   }

@@ -248,7 +248,7 @@ test("panel cards: four fixed cards (top published weights), every other signal 
   assert.equal(X.firstExtra(rules, "gtm_digital_advertising", { ...pub, ev_launch: 9 }), "ev_launch", "a changed signal (URL weights) is shown first");
 });
 
-test("panel values: one value (share or points), '(was …)' when it differs from the published value, changed marks moved weights", () => {
+test("panel values: one value (share or points), '(was …)' only on a signal whose weight was moved", () => {
   const D = require("../src/core/defaults.js");
   const rules = D.rules();
   const pub = X.publishedWeights(rules, "gtm_digital_advertising");
@@ -261,7 +261,8 @@ test("panel values: one value (share or points), '(was …)' when it differs fro
   const init = X.panelInit(rules, { score: "growth", w: "funding:20,ev_layoff:25", custom: "1" });
   const g = X.cardValues(rules, "growth", init.weights);
   assert.deepEqual(g.funding, { text: "25%", was: "40%", changed: true });
-  assert.deepEqual(g.hiring, { text: "44%", was: "35%", changed: false }, "its share moved, its weight did not");
+  assert.deepEqual(g.hiring, { text: "44%", was: null, changed: false }, "its share moved, its weight did not: no (was …)");
+  assert.deepEqual(X.cardValues(rules, "growth", { ...X.publishedWeights(rules, "growth"), hiring: 35 }).hiring.was, null, "set back to the published weight");
   assert.deepEqual(g.ev_layoff, { text: "−25 pts", was: "−10 pts", changed: true });
 });
 
