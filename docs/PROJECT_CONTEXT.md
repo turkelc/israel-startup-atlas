@@ -85,6 +85,10 @@ portfolio_skips, company_events + company_event_sources (news events of Atlas co
   publish date (Greenhouse `first_published`, Lever `createdAt`, Ashby `publishedAt`, Workable `published`,
   SmartRecruiters `releasedDate`); Comeet has none, so it stays null. Job URLs pass through
   `stripTrackingParams` (`url-clean.ts`: drops pms_*, utm_* and params holding an email).
+  Scraped jobs (web scraper and the Comeet page's link fallback, never ATS API feeds) pass `job-quality.ts` before
+  they are saved. Category, page-text, code and Hebrew-only titles, section, list and board links, and links to another
+  site are dropped. A team-name title is replaced by the role in the posting URL. A board that names another Atlas
+  company (Oasis → Cyera's Comeet) is not linked. QA `duplicate_job` flags only web jobs with the same apply link.
 - `portfolio.ts` + `src/db/seed-funds.ts` (88 Israeli funds): portfolio crawler (3 page layouts)
 - `round-verify.ts`: second source per round. Free paths first (publisher link, Atlas headlines already in
   `news_signals`, Google News RSS, company press pages); Gemini Search only for rounds added in the last 7 days

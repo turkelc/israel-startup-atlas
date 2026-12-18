@@ -22,29 +22,31 @@ test("rounds: Apptor's Seed beside its Pre-Seed + Seed is a suspect; Sett's Seed
   assert.equal(D.daysApart("2026-12", "2026-12-31"), 0);
 });
 
-test("jobs: the same posting twice is a suspect; one link for several places or titles, and ATS openings with one title, are not", () => {
+test("jobs: only a career-page posting listed twice with one apply link is a suspect; ATS openings with one title and place are separate", () => {
   const job = (id, company_id, title, location, source, apply_url) => ({ id, company_id, title, location, source, apply_url });
   const s = D.jobSuspects([
+    // Two web postings with one title and place but their own links: two openings, not flagged
     job(1, 10, "Optical Engineer", "Unspecified", "web", "https://co.example/jobs/1"),
     job(2, 10, "OPTICAL ENGINEER ", "Unspecified", "web", "https://co.example/jobs/2"),
+    // ATS: the same title and place twice (two openings), even with one link: not flagged
     job(3, 11, "Business Analyst", "Tel Aviv-Yafo, il", "smartrecruiters", "https://jobs.example/3"),
     job(4, 11, "Business Analyst", "Tel Aviv-Yafo, il", "smartrecruiters", "https://jobs.example/4"),
     job(5, 12, "VP Marketing", "Tel Aviv, Israel", "comeet", "https://ex.example/03.472"),
     job(6, 12, "VP Marketing", "New York, US", "comeet", "https://ex.example/24.473"),
     job(7, 13, "Engineer", "Haifa", "greenhouse", "https://b.example/7?utm=x"),
     job(8, 13, "engineer", "Haifa", "greenhouse", "https://b.example/7/"),
-    // Fullpath / Stampli: one Comeet position, one link, a posting per place: kept
     job(9, 14, "Senior Backend Engineer", "Israel: Jerusalem", "comeet", "https://fullpath.example/97.069/senior-backend-engineer/all/"),
     job(10, 14, "Senior Backend Engineer", "Israel: Tel Aviv", "comeet", "https://fullpath.example/97.069/senior-backend-engineer/all/"),
-    // Skapion: one shared careers link for different jobs: kept
     job(11, 15, "Aerodynamics Engineer", "Ramat Gan", "comeet", "https://skapion.example/careers"),
     job(12, 15, "Office Manager", "Ramat Gan", "comeet", "https://skapion.example/careers"),
-    // Corephotonics: the same page listed twice (case and a trailing slash differ)
+    // Corephotonics: the same page listed twice (case and a trailing slash differ): flagged
     job(13, 16, "Senior Algorithms Engineer", "Unspecified", "web", "https://corephotonics.example/careers/senior-algorithms-engineer"),
     job(14, 16, "SENIOR ALGORITHMS ENGINEER", "Unspecified", "web", "https://corephotonics.example/careers/senior-algorithms-engineer/"),
+    // Brandlight: one title four times, each its own link: four openings
+    job(15, 17, "Senior Enterprise Customer Success & Account Manager", "Unspecified", "web", "https://brandlight.example/careers/f014"),
+    job(16, 17, "Senior Enterprise Customer Success & Account Manager", "Unspecified", "web", "https://brandlight.example/careers/ac6b"),
   ]);
-  assert.deepEqual(s.map((x) => x.item_id), ["duplicate_job:10:optical-engineer:unspecified", "duplicate_job:13:engineer:haifa",
-    "duplicate_job:16:senior-algorithms-engineer:unspecified"]);
+  assert.deepEqual(s.map((x) => x.item_id), ["duplicate_job:16:senior-algorithms-engineer:unspecified"]);
 });
 
 test("roles: EX.CO and Fireblocks postings with one title are one role with their places", () => {
