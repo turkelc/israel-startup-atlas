@@ -23,6 +23,8 @@ export type CustomResult = { score: number | null; tier: number | null; tierReas
 /** The message the panel sends. Must match sheets/webapp/src/Panel.html. */
 export const MESSAGE_TYPE = "atlas-signals-weights";
 const MAX_WEIGHT = 100;
+/** The most points one event signal may move a score, as in the published rules (scoring.js MAX_EVENT_POINTS). */
+export const MAX_EVENT_POINTS: number = Scoring.MAX_EVENT_POINTS;
 const GROUP_ID = /^[A-Za-z0-9_]{1,40}$/;
 
 /**
@@ -43,7 +45,9 @@ export function publishedWeights(rules: any, key: ScoreKey): Weights {
 }
 
 /**
- * Weights for one score type: whole numbers 0–100 for the type's own groups only, total above 0.
+ * Weights for one score type: whole numbers for the type's own groups only, total above 0. A weighted group takes
+ * 0–100; an event bonus or penalty takes 0–30 points (the published rules' cap): a higher event value, from a shared
+ * link or the panel, is clamped to 30, not rejected.
  * partial = true (URL): missing groups keep their published weight. partial = false (panel): all groups required.
  */
 export function cleanWeights(rules: any, key: ScoreKey, raw: unknown, partial = false): Weights | null {
@@ -53,14 +57,17 @@ export function cleanWeights(rules: any, key: ScoreKey, raw: unknown, partial = 
   const entries = Object.entries(raw as Record<string, unknown>);
   if (entries.length > groups.length || entries.some(([id]) => !ids.has(id))) return null;
   const out = publishedWeights(rules, key);
+  const events: Record<string, string> = Explorer.adjustmentsOf(rules, key);
   for (const id of ids) {
     const v = (raw as Record<string, unknown>)[id];
     if (v === undefined) {
       if (!partial) return null;
       continue;
     }
-    if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > MAX_WEIGHT) return null;
-    out[id] = v;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0) return null;
+    if (events[id]) out[id] = Math.min(v, MAX_EVENT_POINTS);
+    else if (v > MAX_WEIGHT) return null;
+    else out[id] = v;
   }
   return Object.values(out).some((v) => v > 0) ? out : null;
 }

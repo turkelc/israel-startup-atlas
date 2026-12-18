@@ -144,12 +144,26 @@ var AtlasExplorer = (function () {
     return w;
   }
 
+  /**
+   * The most points one event signal may add or subtract, as in the published rules (AtlasScoring.MAX_EVENT_POINTS;
+   * a test keeps the two equal). Kept here too because the Apps Script server loads this file without scoring.js.
+   */
+  var EVENT_MAX_POINTS = 30;
+
+  /** True for an event bonus or penalty group ("event:…" / "event_penalty:…"): points, capped at EVENT_MAX_POINTS. */
+  function isEventGroup(g) {
+    var sig = String((g && g.signal) || "").trim();
+    return sig.indexOf("event:") === 0 || sig.indexOf("event_penalty:") === 0;
+  }
+
   /** The rules with one score type only and the visitor's weights (missing ids keep the published weight). */
   function rulesWithWeights(rules, key, weights) {
     var groups = {};
     groups[key] = (rules.groups[key] || []).map(function (g) {
       var w = weights && weights[g.id] !== undefined ? Number(weights[g.id]) : Number(g.weight);
-      return { id: g.id, label: g.label, signal: g.signal, weight: isNaN(w) || w < 0 ? 0 : w };
+      w = isNaN(w) || w < 0 ? 0 : w;
+      if (isEventGroup(g)) w = Math.min(w, EVENT_MAX_POINTS); // never more points than the rules allow
+      return { id: g.id, label: g.label, signal: g.signal, weight: w };
     });
     return { version: rules.version, functions: rules.functions, params: rules.params, labels: rules.labels, groups: groups };
   }
@@ -432,11 +446,13 @@ var AtlasExplorer = (function () {
     var weights = publishedWeights(rules, score);
     var custom = false;
     if (String(p.score) === score && /^[A-Za-z0-9_]{1,40}:\d{1,3}(,[A-Za-z0-9_]{1,40}:\d{1,3}){0,19}$/.test(String(p.w || ""))) {
-      var next = {}, ok = true;
+      var next = {}, ok = true, adjust = adjustmentsOf(rules, score);
       Object.keys(weights).forEach(function (id) { next[id] = weights[id]; });
       String(p.w).split(",").forEach(function (part) {
         var kv = part.split(":"), v = Number(kv[1]);
-        if (!Object.prototype.hasOwnProperty.call(weights, kv[0]) || v > 100) ok = false;
+        if (!Object.prototype.hasOwnProperty.call(weights, kv[0])) ok = false;
+        else if (adjust[kv[0]]) next[kv[0]] = Math.min(v, EVENT_MAX_POINTS); // an event above the cap is clamped, not rejected
+        else if (v > 100) ok = false;
         else next[kv[0]] = v;
       });
       var total = Object.keys(next).reduce(function (s, k) { return s + next[k]; }, 0);
@@ -470,6 +486,7 @@ var AtlasExplorer = (function () {
   return {
     FORMAT_VERSION: FORMAT_VERSION, NO_FUNDING: NO_FUNDING, originOf: originOf, atlasOrigins: atlasOrigins, ATLAS_ORIGINS: ATLAS_ORIGINS, panelInit: panelInit, latestReport: latestReport,
     effectiveShares: effectiveShares, weightText: weightText, adjustmentsOf: adjustmentsOf, weightSections: weightSections, weightedTotal: weightedTotal,
+    EVENT_MAX_POINTS: EVENT_MAX_POINTS, isEventGroup: isEventGroup,
     FIXED_CARDS: FIXED_CARDS, topSignals: topSignals, panelCards: panelCards, valueText: valueText, cardValues: cardValues, firstExtra: firstExtra,
     moreCount: moreCount, PROFILE_LINES: PROFILE_LINES, profileLine: profileLine, CARDS_NOTE: CARDS_NOTE,
     parseRelease: parseRelease, buildPayload: buildPayload, jsonForHtml: jsonForHtml, chunk: chunk,

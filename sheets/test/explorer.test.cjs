@@ -435,3 +435,28 @@ test("rule 5: edits persist when the More signals choice changes (edit A, choose
   const w = { ...X.publishedWeights(rules, "gtm_digital_advertising"), ev_launch: 12 };
   assert.deepEqual(X.cardValues(rules, "gtm_digital_advertising", w).ev_launch, { text: "+12 pts", was: "+5 pts", changed: true }, "A is marked (changed) in the list");
 });
+
+test("event sliders stop at 30 points, as in the published rules; URL values above 30 are clamped, not rejected", () => {
+  const S = require("../src/core/scoring.js");
+  const D = require("../src/core/defaults.js");
+  const rules = D.rules();
+  assert.equal(X.EVENT_MAX_POINTS, 30);
+  assert.equal(X.EVENT_MAX_POINTS, S.MAX_EVENT_POINTS, "the panel's cap is the rules' cap");
+  // The published rules reject an event above the cap and accept it at the cap.
+  const withLayoff = (w) => ({ ...rules, groups: { ...rules.groups, growth: rules.groups.growth.map((g) => (g.id === "ev_layoff" ? { ...g, weight: w } : g)) } });
+  assert.ok(S.validateRules(withLayoff(30)).ok, S.validateRules(withLayoff(30)).errors.join("; "));
+  assert.ok(S.validateRules(withLayoff(31)).errors.some((e) => /at most 30 points/.test(e)));
+  // The panel's iframe URL (a shared link): clamped.
+  const init = X.panelInit(rules, { score: "growth", w: "ev_layoff:45,funding:20", custom: "1" });
+  assert.deepEqual([init.custom, init.weights.ev_layoff, init.weights.funding], [true, 30, 20]);
+  assert.equal(X.panelInit(rules, { score: "growth", w: "ev_layoff:999", custom: "1" }).weights.ev_layoff, 30);
+  assert.equal(X.panelInit(rules, { score: "growth", w: "funding:500", custom: "1" }).custom, false, "a weighted signal above 100 still falls back");
+  // Scoring with a weight above 30 uses 30.
+  assert.equal(X.rulesWithWeights(rules, "growth", { ev_layoff: 80 }).groups.growth.find((g) => g.id === "ev_layoff").weight, 30);
+  assert.equal(X.rulesWithWeights(rules, "growth", { funding: 80 }).groups.growth.find((g) => g.id === "funding").weight, 80, "weighted signals are not capped at 30");
+  // The slider.
+  const panel = fs.readFileSync(path.join(__dirname, "../webapp/src/Panel.html"), "utf8");
+  assert.match(panel, /var max = X\.adjustmentsOf\(rules, state\.type\)\[id\] \? X\.EVENT_MAX_POINTS : 100;/);
+  assert.match(panel, /'<input type="range" min="0" max="' \+ max \+ '"/);
+  assert.ok(!/max="100"/.test(panel), "no slider has a fixed 0-100 range");
+});

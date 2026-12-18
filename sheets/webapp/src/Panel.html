@@ -167,8 +167,10 @@
           status("");
         });
 
+        // Weighted signals 0–100 (relative weights); event bonuses and penalties 0–30 points, as in the published rules.
         function slider(id, label) {
-          return '<input type="range" min="0" max="100" step="1" value="' + esc(state.weights[state.type][id]) + '" data-id="' + esc(id) + '" aria-label="Weight: ' + esc(label) + '"' + (enabled ? "" : " disabled") + " />";
+          var max = X.adjustmentsOf(rules, state.type)[id] ? X.EVENT_MAX_POINTS : 100;
+          return '<input type="range" min="0" max="' + max + '" step="1" value="' + esc(Math.min(state.weights[state.type][id], max)) + '" data-id="' + esc(id) + '" aria-label="Weight: ' + esc(label) + '"' + (enabled ? "" : " disabled") + " />";
         }
         function valHtml(v) { return esc(v.text) + (v.was ? '<span class="was">(was ' + esc(v.was) + ")</span>" : ""); }
         function optionsHtml(vals) {

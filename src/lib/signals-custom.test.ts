@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import {
-  MESSAGE_TYPE, SCORE_KEYS, cleanWeights, isPanelOrigin, parsePanelMessage, publishedWeights, queryParams, ranks, rescore, sameWeights,
+  MAX_EVENT_POINTS, MESSAGE_TYPE, SCORE_KEYS, cleanWeights, isPanelOrigin, parsePanelMessage, publishedWeights, queryParams, ranks, rescore, sameWeights,
   weightsFromQuery, weightsToQuery,
 } from "./signals-custom";
 
@@ -119,4 +119,26 @@ test("panel resize messages: whole pixel heights in range only", () => {
   for (const bad of [{}, { height: 210 }, { height: 10, viewport: 600 }, { height: 99999, viewport: 600 }, { height: 210.5, viewport: 600 }, { height: "210", viewport: 600 }, { height: 210, viewport: -1 }]) {
     assert.equal(m(bad), null, JSON.stringify(bad));
   }
+});
+
+test("event weights are capped at 30 points: a shared link or a panel message above 30 is clamped, not rejected", () => {
+  const { rules, inputs, b } = setup();
+  assert.equal(MAX_EVENT_POINTS, 30);
+  const pub = publishedWeights(rules, "growth");
+  // A shared link.
+  assert.deepEqual(weightsFromQuery("growth", "ev_layoff:45", rules), { key: "growth", weights: { ...pub, ev_layoff: 30 } });
+  assert.deepEqual(weightsFromQuery("growth", "ev_layoff:999,funding:50", rules), { key: "growth", weights: { ...pub, ev_layoff: 30, funding: 50 } });
+  assert.deepEqual(weightsFromQuery("growth", "ev_layoff:30", rules)?.weights.ev_layoff, 30, "30 itself is allowed");
+  assert.deepEqual(weightsFromQuery("growth", "ev_layoff:12", rules)?.weights.ev_layoff, 12);
+  assert.equal(weightsFromQuery("growth", "funding:101", rules), null, "a weighted signal above 100 is still rejected");
+  assert.equal(weightsFromQuery("growth", "ev_layoff:-1", rules), null);
+  // A panel message.
+  const msg = (weights: object) => parsePanelMessage({ type: MESSAGE_TYPE, v: 1, action: "apply", score: "gtm_recruitment", rules_version: rules.version, weights }, rules, rules.version);
+  const rec = publishedWeights(rules, "gtm_recruitment");
+  assert.deepEqual(msg({ ...rec, ev_hiring_plan: 80 }), { action: "apply", key: "gtm_recruitment", weights: { ...rec, ev_hiring_plan: 30 } });
+  assert.equal(msg({ ...rec, ev_hiring_plan: 30.5 }), null, "whole numbers only");
+  // Rescoring never uses more than 30 points, even if a weight above 30 reaches it directly.
+  const at30 = rescore(inputs, rules, b, "growth", { ...pub, ev_layoff: 30 });
+  const at90 = rescore(inputs, rules, b, "growth", { ...pub, ev_layoff: 90 });
+  for (const [id, r] of at30) assert.equal(at90.get(id)!.score, r.score);
 });

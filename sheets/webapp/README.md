@@ -42,6 +42,9 @@ on phones). It has a **fixed height**, 160px on a desktop: changing a tab or a s
   rounds to 0 shows "<1%"; only a weight set to 0 shows "0%". A card whose weight was moved
   shows its published value in small grey, "(was 40%)" (`cardValues`). Other shares move with it but show no
   "(was …)". There is no total on the panel; an all-zero weighting cannot be applied.
+- **Slider ranges:** weighted signals 0–100 (relative weights); event bonuses and penalties 0–30 points, the
+  published rules' cap (`EVENT_MAX_POINTS` = `AtlasScoring.MAX_EVENT_POINTS`). A shared link or panel message with
+  an event value above 30 is clamped to 30, not rejected (`panelInit`, and `cleanWeights` on the Atlas).
 - **Apply weights** on the right, with a small **Reset** link under it.
 - **Phones (below 640px):** the four cards are 2 × 2, the "More signals" label and card are full width, and the tabs are 2 × 2. It has no
 company list; the full page at the plain `/exec` URL stays as it is.
