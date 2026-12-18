@@ -260,59 +260,65 @@ var AtlasExplorer = (function () {
   }
 
   // ---------------------------------------------------------------------------------------------------------
-  // Compact control panel: a fixed number of slots, each showing one signal's slider, and a summary of every signal
+  // Control panel cards: four fixed cards (the top published weights) and one "Additional signal" card
 
-  var SLOT_COUNT = 4;
+  var FIXED_CARDS = 4;
 
-  /** A signal's name for a chip: the label without its trailing note ("Layoffs (penalty)" -> "Layoffs"). */
-  function shortLabel(g) {
-    var l = String((g && (g.label || g.id)) || "");
-    var s = l.replace(/\s*\([^()]*\)\s*$/, "").trim();
-    return s || l;
-  }
-
-  /**
-   * The signals in the slots when a score type is opened: the weighted signals with the highest published weight
-   * (rule order breaks ties), topped up with event signals when a type has fewer than SLOT_COUNT weighted ones.
-   */
-  function defaultSlots(rules, key, n) {
-    n = n || SLOT_COUNT;
-    var sec = weightSections(rules, key);
-    var ranked = sec.weighted
+  /** The weighted signals with the highest published weight, best first (rule order breaks ties). */
+  function topSignals(rules, key, n) {
+    n = n || FIXED_CARDS;
+    return weightSections(rules, key).weighted
       .map(function (g, i) { return { id: g.id, w: Number(g.weight) || 0, i: i }; })
       .sort(function (a, b) { return b.w - a.w || a.i - b.i; })
+      .slice(0, n)
       .map(function (x) { return x.id; });
-    return ranked.concat(sec.adjustments.map(function (g) { return g.id; })).slice(0, n);
   }
 
   /**
-   * Put a signal into a slot. A signal is never in two slots: when it is already shown, its slot becomes the active
-   * one and nothing moves. Returns { slots, active }.
+   * The panel's cards for one score type: fixed = the top published weights; extra = every other signal, in two
+   * groups (weighted signals, event bonuses & penalties), for the "Additional signal" drop-down.
    */
-  function assignSlot(slots, index, id) {
-    var at = slots.indexOf(id);
-    if (at !== -1) return { slots: slots.slice(), active: at };
-    var next = slots.slice();
-    if (index >= 0 && index < next.length) next[index] = id;
-    return { slots: next, active: index };
-  }
-
-  /**
-   * One chip per signal of a score type, in rule order (weighted first, then events), for the summary row:
-   * "Recent funding 25%", "New CMO / VP Marketing +8 pts", "Layoffs −10 pts". A weighted signal shows its effective
-   * share; changed = the value differs from the published weight.
-   */
-  function signalChips(rules, key, weights) {
-    var adjust = adjustmentsOf(rules, key);
+  function panelCards(rules, key) {
+    var fixed = topSignals(rules, key);
     var sec = weightSections(rules, key);
+    var rest = function (g) { return fixed.indexOf(g.id) === -1; };
+    return { fixed: fixed, extra: { weighted: sec.weighted.filter(rest), adjustments: sec.adjustments.filter(rest) } };
+  }
+
+  /** The one value a card shows: the effective share ("38%") or the points ("+8 pts", "−10 pts"). */
+  function valueText(weights, adjust, id) {
+    var kind = adjust[id];
+    var v = Math.max(0, Number(weights[id]) || 0);
+    if (kind === "bonus") return "+" + v + " pts";
+    if (kind === "penalty") return "\u2212" + v + " pts";
+    return effectiveShares(weights, adjust)[id] + "%";
+  }
+
+  /**
+   * Every signal's value for the cards: { id: { text, was, changed } }. changed = its weight was moved away from the
+   * published weight (the drop-down marks it); was = the published value ("(was 40%)"), only for a changed signal.
+   * Another signal's share moves when one weight moves, but it shows no "(was …)": only the card that was set does.
+   */
+  function cardValues(rules, key, weights) {
+    var adjust = adjustmentsOf(rules, key);
     var pub = publishedWeights(rules, key);
-    var shares = effectiveShares(weights, adjust);
-    return sec.weighted.concat(sec.adjustments).map(function (g) {
-      var v = weights && weights[g.id] !== undefined ? Number(weights[g.id]) : pub[g.id];
-      var kind = adjust[g.id] || "weight";
-      var value = kind === "bonus" ? "+" + v + " pts" : kind === "penalty" ? "−" + v + " pts" : shares[g.id] + "%";
-      return { id: g.id, label: shortLabel(g), title: g.label || g.id, kind: kind, value: value, text: shortLabel(g) + " " + value, changed: v !== pub[g.id], published: pub[g.id] };
+    var w = {};
+    Object.keys(pub).forEach(function (id) { w[id] = weights && weights[id] !== undefined ? Number(weights[id]) : pub[id]; });
+    var out = {};
+    Object.keys(pub).forEach(function (id) {
+      var text = valueText(w, adjust, id), before = valueText(pub, adjust, id);
+      var changed = w[id] !== pub[id];
+      out[id] = { text: text, was: changed && text !== before ? before : null, changed: changed };
     });
+    return out;
+  }
+
+  /** The "Additional signal" card's signal on opening: the first changed one (custom URL weights), else the first. */
+  function firstExtra(rules, key, weights) {
+    var c = panelCards(rules, key), list = c.extra.weighted.concat(c.extra.adjustments);
+    var vals = cardValues(rules, key, weights);
+    var changed = list.filter(function (g) { return vals[g.id].changed; })[0];
+    return changed ? changed.id : list.length ? list[0].id : null;
   }
 
   // ---------------------------------------------------------------------------------------------------------
@@ -386,7 +392,7 @@ var AtlasExplorer = (function () {
   return {
     FORMAT_VERSION: FORMAT_VERSION, NO_FUNDING: NO_FUNDING, originOf: originOf, atlasOrigins: atlasOrigins, ATLAS_ORIGINS: ATLAS_ORIGINS, panelInit: panelInit, latestReport: latestReport,
     effectiveShares: effectiveShares, weightText: weightText, adjustmentsOf: adjustmentsOf, weightSections: weightSections, weightedTotal: weightedTotal,
-    SLOT_COUNT: SLOT_COUNT, shortLabel: shortLabel, defaultSlots: defaultSlots, assignSlot: assignSlot, signalChips: signalChips,
+    FIXED_CARDS: FIXED_CARDS, topSignals: topSignals, panelCards: panelCards, valueText: valueText, cardValues: cardValues, firstExtra: firstExtra,
     parseRelease: parseRelease, buildPayload: buildPayload, jsonForHtml: jsonForHtml, chunk: chunk,
     publishedWeights: publishedWeights, rulesWithWeights: rulesWithWeights, facets: facets, rank: rank, explain: explain,
     stageOf: stageOf, sectorOf: sectorOf,
