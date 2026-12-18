@@ -20,13 +20,21 @@ hour) to link the deck on `/signals`. Needs a new web app deployment version aft
 
 ## Control panel on the Atlas (`?view=panel`)
 The Atlas `/signals` page embeds the same web app as a compact, horizontal control panel above the table (stacked
-on phones): score type, the sliders in two sections, **Apply weights**, **Reset to published**, and the "Built with Google Apps Script" line.
-- **Weighted signals (%)**: the relative weights, each shown with its effective share ("35 → 35%"). The live total
-  counts these only (`AtlasExplorer.weightedTotal`).
-- **Event bonuses & penalties (pts)**: company-event groups that add or subtract points ("10 → −10 pts"); never in the total.
-- **Layout:** the sliders wrap in a grid (columns of at least 170px). Each has its label on top (at most 2 lines, with the
-  full label as a tooltip), the value on its own line, then the slider. Below 1024px the buttons move under the sliders;
-  below 640px everything is one column. It has no
+on phones). It has a **fixed height**: changing or adding a signal never resizes it.
+- **Score type**, **Apply weights**, **Reset to published**, and the "Built with Google Apps Script" line.
+- **Four signal slots in one row.** Each slot's heading is a drop-down of every signal of the selected score
+  (weighted signals, event bonuses and the layoff penalty), with that signal's slider below. By default the slots show
+  the four weighted signals with the highest published weight (`AtlasExplorer.defaultSlots`). A signal cannot be in
+  two slots: it is disabled in the other drop-downs, and `assignSlot` never duplicates one.
+- **Summary row, always visible, one line.** It shows a chip for every signal with its current value: "Recent funding
+  25%" for a weighted signal (its effective share), "New CMO / VP Marketing +8 pts" for a bonus, "Layoffs −10 pts"
+  for the penalty (`AtlasExplorer.signalChips`). Chips that differ from the published value are highlighted, including
+  custom weights from the iframe URL. Clicking a chip shows that signal in the active slot (the last slot touched), or
+  activates the slot that already shows it. When the chips do not fit, the row scrolls sideways and does not wrap.
+- **Total:** "Weights total" counts every weighted signal, in a slot or not (`AtlasExplorer.weightedTotal`). Event
+  bonuses and penalties are points ("10 → −10 pts") and never count in it.
+- **Layout:** below 1024px the score types go on top; below 640px the slots are 2 × 2 and the summary row still
+  scrolls sideways. It has no
 company list; the full page at the plain `/exec` URL stays as it is.
 
 - **Apply** sends `{ type: "atlas-signals-weights", v: 1, action: "apply", score, rules_version, weights }` with
