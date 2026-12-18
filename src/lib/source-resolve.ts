@@ -9,6 +9,11 @@
  *    article that cannot be fetched is tried again after 7 days, at most 3 times. Roundups (CTech's 2026 lists, or
  *    any article that is the source of 3+ companies) are left out: they name no investors per round.
  *
+ *  - Round type "Undisclosed" (or empty), not in the queue for one of the reasons above: the stage is looked up in the
+ *    round's own articles (its source and other sources that are publisher pages), the headlines the Atlas stored,
+ *    and a Google News search's headlines (round-type-text.ts: a stage written in the sentence with the round's
+ *    amount; no model call). Done once per round (rtype:<round id> in meta); a Google News outage is retried.
+ *
  * Either way the investors are added with round-verify's rule: only names written in the article, at most one model
  * call per round, no grounding; a lead only when the article says so. The quick run reads the articles of the rounds
  * it has just added (readNewRoundSources), without waiting for the full run.
@@ -18,7 +23,8 @@ import { db } from "@/db";
 import { companies, fundingRounds, meta, newsSignals, roundInvestors, syncLogs } from "@/db/schema";
 import { fetchArticleText } from "./deal-extractor";
 import { decodeGoogleNewsUrl, findInPublisherFeed, isGoogleNewsLink } from "./google-news-url";
-import { investorsFromArticle, mentions } from "./round-verify";
+import { atlasNewsArticles, investorsFromArticle, mentions, newsArticles, NewsUnavailable } from "./round-verify";
+import { applyRoundTypeFromArticles, roundTypeUnknown } from "./round-type-text";
 import { domainOf, normalizeName } from "./ingest";
 import { isAggregatorLink } from "./outlets";
 import { isRoundupSource } from "./roundup";
@@ -35,8 +41,12 @@ type ArticleState =
   | { status: "read"; url: string; at: string; investors: number; note?: string }
   | { status: "failed"; url: string; reason: string; at: string; attempts: number };
 
-type RoundLike = { id: number; sourceUrl: string | null; amountUsd: number | null; announcedDate: string; companyId: number };
-export type QueueItem<R> = { kind: "google" | "article"; round: R };
+type TypeState =
+  | { status: "read"; at: string; type: string | null; texts: number }
+  | { status: "failed"; at: string; reason: string; attempts: number };
+
+type RoundLike = { id: number; sourceUrl: string | null; amountUsd: number | null; announcedDate: string; companyId: number; roundType?: string | null };
+export type QueueItem<R> = { kind: "google" | "article" | "type"; round: R };
 
 async function readStates<S>(prefix: string): Promise<Map<number, S>> {
   const rows = await db.select().from(meta).where(like(meta.key, `${prefix}:%`));
@@ -51,7 +61,7 @@ async function readStates<S>(prefix: string): Promise<Map<number, S>> {
   return out;
 }
 
-async function writeState(key: string, s: GoogleState | ArticleState) {
+async function writeState(key: string, s: GoogleState | ArticleState | TypeState) {
   const v = JSON.stringify(s);
   await db.insert(meta).values({ key, value: v }).onConflictDoUpdate({ target: meta.key, set: { value: v } });
 }
@@ -71,7 +81,8 @@ export function isPublisherArticle(url: string | null, companiesSharingIt = 0): 
  */
 export function sourceQueue<R extends RoundLike>(
   rounds: R[], visibleCompanyIds: Set<number>, withInvestors: Set<number>,
-  states: Map<number, GoogleState>, now = new Date(), articleStates: Map<number, ArticleState> = new Map()
+  states: Map<number, GoogleState>, now = new Date(), articleStates: Map<number, ArticleState> = new Map(),
+  typeStates: Map<number, TypeState> = new Map()
 ): QueueItem<R>[] {
   const retryBefore = now.getTime() - RETRY_DAYS * 86400000;
   const sharing = new Map<string, Set<number>>();
@@ -83,8 +94,10 @@ export function sourceQueue<R extends RoundLike>(
       if (due(states.get(r.id), retryBefore)) out.push({ kind: "google", round: r });
     } else if (!withInvestors.has(r.id) && isPublisherArticle(r.sourceUrl, sharing.get(r.sourceUrl ?? "")?.size ?? 0)) {
       const s = articleStates.get(r.id);
-      if (due(s && s.url === r.sourceUrl ? s : undefined, retryBefore)) out.push({ kind: "article", round: r });
+      if (due(s && s.url === r.sourceUrl ? s : undefined, retryBefore)) { out.push({ kind: "article", round: r }); continue; }
     }
+    // Not queued above: a round whose type is unknown gets its stage looked up once (the article read above sets it too).
+    if (roundTypeUnknown(r.roundType ?? null) && !out.some((q) => q.round === r) && due(typeStates.get(r.id), retryBefore)) out.push({ kind: "type", round: r });
   }
   return out.sort((a, b) =>
     Number(withInvestors.has(a.round.id)) - Number(withInvestors.has(b.round.id)) ||
@@ -107,19 +120,50 @@ async function investorsFromOwnArticle(round: RoundLike, url: string): Promise<{
 }
 
 /**
+ * The stage of a round recorded as "Undisclosed", from what reports it: its source and other sources that are
+ * publisher pages (at most 3 fetched), the Atlas's stored headlines, and a Google News search's headlines. Only texts
+ * that name the company count. No model call.
+ */
+async function typeFromReports(round: RoundLike & { verifySources?: string | null }, alreadyRead: string | null): Promise<{ ok: boolean; type: string | null; texts: number; reason?: string }> {
+  const [company] = await db.select({ name: companies.name }).from(companies).where(eq(companies.id, round.companyId));
+  if (!company) return { ok: false, type: null, texts: 0, reason: "no company" };
+  const names = (t: string) => mentions(t, company.name) || mentions(t, normalizeName(company.name));
+  let others: string[] = [];
+  try {
+    others = JSON.parse(round.verifySources ?? "[]");
+  } catch {
+    others = [];
+  }
+  const texts: { url: string; text: string }[] = [];
+  for (const url of [round.sourceUrl, ...others].filter((u): u is string => typeof u === "string" && u !== alreadyRead && isPublisherArticle(u)).slice(0, 3)) {
+    const text = await fetchArticleText(url).then((a) => a.text, () => "");
+    if (text && names(text)) texts.push({ url, text });
+  }
+  texts.push(...(await atlasNewsArticles(company.name, round.announcedDate, null)));
+  try {
+    for (const a of await newsArticles(company.name, round.announcedDate, round.amountUsd)) if (a.text && names(a.text)) texts.push({ url: a.url, text: a.text });
+  } catch (e) {
+    if (e instanceof NewsUnavailable) return { ok: false, type: null, texts: texts.length, reason: e.message };
+    throw e;
+  }
+  return { ok: true, type: await applyRoundTypeFromArticles(round.id, texts), texts: texts.length };
+}
+
+/**
  * The full run's step: up to `limit` rounds from the queue. opts.createdSince: only rounds added since then, and only
  * publisher articles (the quick run's check of its own new rounds).
  */
 export async function resolveRoundSources(limit = SOURCES_PER_NIGHT, opts: { deadline?: number; createdSince?: string } = {}) {
   const states = await readStates<GoogleState>("gnews");
   const articleStates = await readStates<ArticleState>("primary");
+  const typeStates = await readStates<TypeState>("rtype");
   const visible = new Set((await db.select({ id: companies.id, hidden: companies.hiddenReason }).from(companies)).filter((c) => !c.hidden).map((c) => c.id));
   const withInvestors = new Set((await db.select({ r: roundInvestors.roundId }).from(roundInvestors)).map((x) => x.r));
-  let queue = sourceQueue(await db.select().from(fundingRounds), visible, withInvestors, states, new Date(), articleStates);
+  let queue = sourceQueue(await db.select().from(fundingRounds), visible, withInvestors, states, new Date(), articleStates, typeStates);
   if (opts.createdSince) queue = queue.filter((q) => q.kind === "article" && (q.round.createdAt ?? "") >= opts.createdSince!);
   const batch = queue.slice(0, limit);
   const decoded = new Map<string, Awaited<ReturnType<typeof decodeGoogleNewsUrl>>>(); // a roundup link shared by several rounds
-  let resolved = 0, failed = 0, read = 0, readFailed = 0, investorsAdded = 0, rateLimited = false;
+  let resolved = 0, failed = 0, read = 0, readFailed = 0, investorsAdded = 0, rateLimited = false, typed = 0, typeChecked = 0, typeFailed = 0;
   let stopped: string | null = null;
 
   for (const { kind, round } of batch) {
@@ -128,6 +172,26 @@ export async function resolveRoundSources(limit = SOURCES_PER_NIGHT, opts: { dea
       break;
     }
     const at = new Date().toISOString();
+
+    if (kind === "type") {
+      // A page the article step already read has given its stage then (investorsFromArticle): not fetched again.
+      const primary = articleStates.get(round.id);
+      const r = await typeFromReports(round, primary?.status === "read" ? primary.url : null);
+      if (!r.ok) {
+        typeFailed++;
+        const prev = typeStates.get(round.id);
+        await writeState(`rtype:${round.id}`, { status: "failed", at, reason: r.reason ?? "", attempts: (prev?.status === "failed" ? prev.attempts : 0) + 1 });
+        if (/Google News/.test(r.reason ?? "")) {
+          stopped = r.reason ?? "Google News unavailable";
+          break; // the rest waits for the next night
+        }
+        continue;
+      }
+      typeChecked++;
+      if (r.type) typed++;
+      await writeState(`rtype:${round.id}`, { status: "read", at, type: r.type, texts: r.texts });
+      continue;
+    }
 
     if (kind === "article") {
       const url = round.sourceUrl!;
@@ -197,11 +261,14 @@ export async function resolveRoundSources(limit = SOURCES_PER_NIGHT, opts: { dea
   }
 
   const googleCount = batch.filter((b) => b.kind === "google").length;
-  const articleCount = batch.length - googleCount;
+  const typeCount = batch.filter((b) => b.kind === "type").length;
+  const articleCount = batch.length - googleCount - typeCount;
   const message = `${opts.createdSince ? "New rounds. " : ""}Google News sources: ${resolved} of ${googleCount} resolved to the publisher's article, ${failed} not resolved. ` +
     `Publisher articles: ${read} of ${articleCount} read${readFailed ? `, ${readFailed} could not be fetched` : ""}. ` +
-    `${investorsAdded} investors named in them; ${Math.max(0, queue.length - batch.length)} waiting.${stopped ? ` Stopped: ${stopped}.` : ""}`;
-  const done = resolved + read, notDone = failed + readFailed;
+    `${investorsAdded} investors named in them. ` +
+    `Undisclosed round types: ${typed} of ${typeCount} found in their reports${typeFailed ? `, ${typeFailed} not checked (Google News)` : ""}; ` +
+    `${Math.max(0, queue.length - batch.length)} waiting.${stopped ? ` Stopped: ${stopped}.` : ""}`;
+  const done = resolved + read + typeChecked, notDone = failed + readFailed + typeFailed;
   await db.insert(syncLogs).values({
     syncType: "source_resolve",
     status: batch.length && done === 0 && notDone > 0 ? "error" : notDone ? "partial" : "success",
@@ -209,7 +276,7 @@ export async function resolveRoundSources(limit = SOURCES_PER_NIGHT, opts: { dea
     message,
     createdAt: new Date().toISOString(),
   });
-  return { status: rateLimited ? "partial" : "success", processed: batch.length, resolved, failed, read, readFailed, investors: investorsAdded, left: Math.max(0, queue.length - batch.length), stopped };
+  return { status: rateLimited ? "partial" : "success", processed: batch.length, resolved, failed, read, readFailed, investors: investorsAdded, typed, left: Math.max(0, queue.length - batch.length), stopped };
 }
 
 /** The earlier name of the step (Google News links only), kept for existing callers. */

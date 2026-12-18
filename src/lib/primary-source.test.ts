@@ -89,7 +89,7 @@ test("Cyera: the round's CTech article gives its investors, Cyberstarts as lead;
       (502, 3, 'Seed', 2000000, NULL, '2026-12-01', 'https://www.globes.co.il/news/article.aspx?did=1', NULL, '2026-12-01T00:00:00.000Z');
     INSERT INTO round_investors (round_id, investor_id, is_lead) VALUES (502, 297, 1);
   `);
-  const rounds = sqlite.prepare("SELECT id, company_id companyId, source_url sourceUrl, amount_usd amountUsd, announced_date announcedDate FROM funding_rounds").all() as { id: number; companyId: number; sourceUrl: string | null; amountUsd: number | null; announcedDate: string }[];
+  const rounds = sqlite.prepare("SELECT id, company_id companyId, source_url sourceUrl, amount_usd amountUsd, announced_date announcedDate, round_type roundType FROM funding_rounds").all() as { id: number; companyId: number; sourceUrl: string | null; amountUsd: number | null; announcedDate: string; roundType: string }[];
   assert.deepEqual(sourceQueue(rounds, new Set([1, 2, 3]), new Set([502]), new Map()).map((q) => `${q.kind}:${q.round.id}`), ["article:500"],
     "the roundup list and a round that has investors are left out");
 
@@ -115,8 +115,10 @@ test("Cyera: the round's CTech article gives its investors, Cyberstarts as lead;
 
   calls.length = 0;
   const full = await resolveRoundSources(40);
-  assert.equal(full.processed, 0, "read once; the full run does not read it again");
-  assert.equal(calls.length, 0);
+  // The article is read once. The round is still "Undisclosed" (this article names no stage), so the full run looks
+  // its stage up in the other reports (round-type-text.test.ts), without fetching the CTech page again.
+  assert.deepEqual([full.processed, full.read], [1, 0]);
+  assert.ok(!calls.includes(CYERA_URL), "the full run does not read the article again");
 });
 
 test("a 'Goldman' named by a later article joins Goldman Sachs, not a new investor", async () => {

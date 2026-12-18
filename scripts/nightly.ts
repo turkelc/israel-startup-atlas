@@ -110,7 +110,7 @@ async function recordStep(id: string, name: string, fn: () => Promise<unknown>) 
     }, 300);
     // Google News links → the publisher's article, and publisher articles of rounds without investors → investors
     // (no Gemini to resolve; one model call per article for investors, no grounding).
-    await step("sources", "round sources: Google News links and publisher articles (40 rounds, largest without investors first)", async () => {
+    await step("sources", "round sources: Google News links, publisher articles and Undisclosed round types (40 rounds, largest without investors first)", async () => {
       const { resolveRoundSources } = await import("../src/lib/source-resolve");
       return resolveRoundSources(40, { deadline: Date.now() + 330_000 });
     }, 360);
