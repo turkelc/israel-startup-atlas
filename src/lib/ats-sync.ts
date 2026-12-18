@@ -8,6 +8,34 @@ import { stripTrackingParams } from "./url-clean";
 import { cleanJobTitle, parseJobCard, samePostingLink, textPieces } from "./job-title";
 import { newRunId, syncOutcome, type SyncOutcome } from "./job-history";
 import { recordJobSync } from "./job-history-db";
+import { boardOwner, boardSlugOf, checkScrapedJob } from "./job-quality";
+
+/** The company slug a board names, for the ownership check: the ATS token, or the slug in a Comeet page URL. */
+export function boardKeyFor(provider: string, token: string): string | null {
+  if (!token) return null;
+  if (["greenhouse", "lever", "ashby", "workable", "smartrecruiters"].includes(provider)) return token;
+  if (provider === "comeet") return /^https?:\/\//.test(token) ? boardSlugOf(token) : null;
+  return null;
+}
+
+/** A job read from HTML (the web scraper, or the Comeet page's link fallback), not from an ATS API. */
+export const isScrapedJob = (j: NormalizedJob) => j.atsProvider === "web" || j.externalId.startsWith("comeet-link-");
+
+type Directory = { id: number; name: string; slug: string; domain: string | null }[];
+
+/** Scraped jobs that are postings, with a team-name title replaced by the posting URL's role; the rest dropped. */
+export function screenScrapedJobs(jobs: NormalizedJob[], company: Directory[number], all: Directory, boardUrl: string | null): NormalizedJob[] {
+  const out: NormalizedJob[] = [];
+  for (const j of jobs) {
+    if (!isScrapedJob(j)) {
+      out.push(j);
+      continue;
+    }
+    const r = checkScrapedJob({ title: j.title, applyUrl: j.applyUrl, boardUrl }, company, all);
+    if ("title" in r) out.push(r.title === j.title ? j : { ...j, title: r.title });
+  }
+  return out;
+}
 
 export interface NormalizedJob {
   externalId: string;
@@ -32,6 +60,8 @@ export interface CompanySyncReport {
   error?: string;
   outcome?: SyncOutcome; // for the job archive: ok | empty | failed | no_source
   historyError?: string; // the archive write failed (the job sync itself is unaffected)
+  screenedOut?: number; // scraped links that were not postings (job-quality.ts)
+  boardOfOther?: string; // the board found or configured belongs to this other Atlas company: not linked
 }
 
 const REQUEST_HEADERS = {
@@ -534,7 +564,7 @@ export async function discoverAndScanCareerPage(
 
     // 2. Detect Ashby embed or link
     const ashbyMatch =
-      html.match(/jobs\.ashbyhq\.com\/([a-z0-9_-]+)/i) ||
+      html.match(/jobs\.ashbyhq\.com\/([a-z0-9_.-]+[a-z0-9])/i) ||
       html.match(/ashbyhq\.com\/posting-api\/job-board\/([a-z0-9_-]+)/i);
     if (ashbyMatch?.[1]) {
       try {
@@ -622,7 +652,7 @@ export async function discoverAndScanCareerPage(
     }
 
     const comeetHostedMatch = html.match(
-      /https?:\/\/(?:www\.)?comeet\.com\/jobs\/[a-z0-9_-]+\/[a-z0-9_-]+/i
+      /https?:\/\/(?:www\.)?comeet\.com\/jobs\/[a-z0-9_-]+\/[a-z0-9_.-]*[a-z0-9]/i // company uids have dots (cyera/17.008)
     );
     if (comeetHostedMatch?.[0]) {
       try {
@@ -717,10 +747,16 @@ export async function syncCompanyJobs(
   let apiFailed = false;
   let apiError: string | undefined;
   let carriedFirstSeen = new Map<string, string>();
+  // Every company's name, slug and domain: a board that names another Atlas company is not this one's.
+  const directory: Directory = await db.select({ id: companies.id, name: companies.name, slug: companies.slug, domain: companies.domain }).from(companies);
+  let boardOfOther: string | undefined;
+  let screenedOut = 0;
 
   // Writes the archive rows; never changes the sync's own result.
   const finish = async (report: CompanySyncReport, outcome: SyncOutcome, source: string | null, note?: string) => {
     report.outcome = outcome;
+    if (screenedOut) report.screenedOut = screenedOut;
+    if (boardOfOther) report.boardOfOther = boardOfOther;
     try {
       await recordJobSync({ companyId: company.id, runId, outcome, source, jobs: outcome === "ok" ? jobs : [], carriedFirstSeen, note });
     } catch (err) {
@@ -769,8 +805,23 @@ export async function syncCompanyJobs(
       }
     }
 
+    // A configured board that belongs to another company (Oasis Security's page showing Cyera's Comeet board after
+    // the acquisition): its jobs are not this company's, and the link is removed.
+    const configuredOwner = provider ? boardOwner(boardKeyFor(provider, boardToken), company, directory) : null;
+    if (configuredOwner) {
+      boardOfOther = configuredOwner.name;
+      jobs = [];
+      apiCalled = false;
+      await db
+        .update(companies)
+        .set({ atsProvider: null, atsBoardToken: null, atsComeetUid: null, atsComeetToken: null, updatedAt: new Date().toISOString() })
+        .where(eq(companies.id, company.id));
+      provider = "";
+      boardToken = "";
+    }
+
     // Stage 2: Scan company careersUrl (and fallback /careers, /jobs) if no jobs yet
-    if (jobs.length === 0) {
+    if (jobs.length === 0 && !configuredOwner) {
       const base = company.website.replace(/\/$/, "");
       const candidateUrls = Array.from(
         new Set(
@@ -788,7 +839,10 @@ export async function syncCompanyJobs(
         company.atsBoardToken
       );
 
-      if (discovered) {
+      const discoveredOwner = discovered ? boardOwner(boardKeyFor(discovered.provider, discovered.boardToken), company, directory) : null;
+      if (discovered && discoveredOwner) {
+        boardOfOther = discoveredOwner.name; // found on this company's page, but another company's board: not linked
+      } else if (discovered) {
         provider = discovered.provider;
         boardToken = discovered.boardToken;
         jobs = discovered.jobs;
@@ -806,6 +860,15 @@ export async function syncCompanyJobs(
           })
           .where(eq(companies.id, company.id));
       }
+    }
+
+    // Scraped links that are not postings (team names, page text, codes, other companies' postings) are dropped.
+    const read = jobs.length;
+    jobs = screenScrapedJobs(jobs, company, directory, discoveredFrom ?? (boardToken || null));
+    screenedOut = read - jobs.length;
+    if (jobs.length === 0 && (screenedOut > 0 || boardOfOther)) {
+      // Nothing left is this company's posting: the rows from earlier syncs go too (the archive keeps its history).
+      await db.delete(jobPostings).where(eq(jobPostings.companyId, company.id));
     }
 
     const outcome = syncOutcome({ jobsFound: jobs.length, apiCalled, apiFailed });
@@ -934,6 +997,7 @@ export async function syncAllCompanyJobs() {
     status,
     itemsProcessed: totalJobs,
     message: `Auto-scanned ${succeeded.length}/${reports.length} company career boards (${totalJobs} open jobs).` +
+      ` ${reports.reduce((s, r) => s + (r.screenedOut ?? 0), 0)} scraped links were not postings; ${reports.filter((r) => r.boardOfOther).length} boards belonged to another company.` +
       ` Job archive: run ${runId}, ${reports.filter((r) => !r.historyError).length} recorded, ${reports.filter((r) => r.historyError).length} failed.`,
     createdAt: new Date().toISOString(),
   });

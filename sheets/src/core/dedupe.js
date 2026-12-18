@@ -83,27 +83,24 @@ var AtlasDedupe = (function () {
     return out;
   }
 
-  /** Suspected duplicate postings: [{ item_id, company_id, a, b, reason }]. jobs: the source export's jobs. */
+  /**
+   * Suspected duplicate postings: [{ item_id, company_id, a, b, reason }]. jobs: the source export's jobs.
+   * Only scraped career-page postings (source "web") listed twice with the same apply link (case, a trailing slash
+   * and the query or fragment ignored). Postings from an ATS with the same title and place are separate openings
+   * (a company hiring two Account Executives in one city), so they are never flagged.
+   */
   function jobSuspects(jobs) {
-    var out = [], seen = {};
-    function add(id, a, b, reason) {
+    var out = [], seen = {}, byLink = {};
+    (jobs || []).forEach(function (j) {
+      if (j.source !== "web") return;
+      var link = str(j.apply_url).trim().toLowerCase().replace(/[?#].*$/, "").replace(/\/+$/, "");
+      if (!link) return;
+      var k = j.company_id + "|" + link;
+      if (!byLink[k]) { byLink[k] = j; return; }
+      var id = "duplicate_job:" + j.company_id + ":" + key(j.title) + ":" + key(j.location);
       if (seen[id]) return;
       seen[id] = true;
-      out.push({ item_id: id, company_id: a.company_id, a: a, b: b, reason: reason });
-    }
-    var byLink = {}, byTitlePlace = {};
-    (jobs || []).forEach(function (j) {
-      var link = str(j.apply_url).trim().toLowerCase().replace(/[?#].*$/, "").replace(/\/+$/, "");
-      if (link) {
-        var k1 = j.company_id + "|" + link + "|" + norm(j.title) + "|" + norm(j.location);
-        if (byLink[k1]) add("duplicate_job:" + j.company_id + ":" + key(j.title) + ":" + key(j.location), byLink[k1], j, "the same posting (title, place and apply link) twice");
-        else byLink[k1] = j;
-      }
-      if (j.source === "web") {
-        var k2 = j.company_id + "|" + norm(j.title) + "|" + norm(j.location);
-        if (byTitlePlace[k2]) add("duplicate_job:" + j.company_id + ":" + key(j.title) + ":" + key(j.location), byTitlePlace[k2], j, "a career-page posting with the same title and place twice");
-        else byTitlePlace[k2] = j;
-      }
+      out.push({ item_id: id, company_id: j.company_id, a: byLink[k], b: j, reason: "the same career-page posting (one apply link) listed twice" });
     });
     return out;
   }
