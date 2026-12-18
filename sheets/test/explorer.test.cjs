@@ -244,7 +244,7 @@ test("panel cards: four fixed cards (top published weights), every other signal 
     assert.ok(k.fixed.every((id) => !X.adjustmentsOf(rules, key)[id]), `${key}: fixed cards are weighted signals`);
   }
   const pub = X.publishedWeights(rules, "gtm_digital_advertising");
-  assert.equal(X.firstExtra(rules, "gtm_digital_advertising", pub), "consumer");
+  assert.equal(X.firstExtra(rules, "gtm_digital_advertising", pub), null, "nothing chosen: the card reads 'Choose one to adjust'");
   assert.equal(X.firstExtra(rules, "gtm_digital_advertising", { ...pub, ev_launch: 9 }), "ev_launch", "a changed signal (URL weights) is shown first");
 });
 
@@ -271,10 +271,10 @@ test("clean panel layout: full-name tabs, five cards in one row (2 x 2 + full wi
   assert.match(panel, /growth: "Growth", gtm_digital_advertising: "Digital Advertising", gtm_cloud_infrastructure: "Cloud Infrastructure", gtm_recruitment: "Recruitment"/);
   assert.match(panel, /\.tabs button \{[^}]*white-space: nowrap;/);
   assert.ok(!/\.tabs button \{[^}]*text-overflow/.test(panel), "tab names are never cut");
-  assert.match(panel, /\.cards \{ display: grid; grid-template-columns: repeat\(5, minmax\(0, 1fr\)\);/);
+  assert.match(panel, /\.cards \{\s*display: grid; grid-template-columns: repeat\(5, minmax\(0, 1fr\)\);[^}]*grid-template-areas: "line line line line more" "c1 c2 c3 c4 c5";/);
   assert.match(panel, /\.card \{ height: 66px;/, "fixed card height");
-  assert.match(panel, /@media \(max-width: 639px\) \{[\s\S]*?\.cards \{ grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\); \}\s*\.card\.extra \{ grid-column: 1 \/ -1; \}/);
-  assert.match(panel, /<select id="extra" aria-label="Additional signal"/);
+  assert.match(panel, /@media \(max-width: 639px\) \{[\s\S]*?\.cards \{ grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\); grid-template-areas: "line line" "c1 c2" "c3 c4" "more more" "c5 c5"; \}/, "phones: 2 x 2, then the label and the fifth card full width");
+  assert.match(panel, /<select id="extra" aria-label="More signals \(' \+ n \+ '\)"/);
   assert.match(panel, /<optgroup label="Weighted signals">/);
   assert.match(panel, /<optgroup label="Event bonuses &amp; penalties">/);
   assert.match(panel, /\(vals\[g\.id\]\.changed \? " \(changed\)" : ""\)/);
@@ -284,4 +284,34 @@ test("clean panel layout: full-name tabs, five cards in one row (2 x 2 + full wi
   assert.match(panel, /window\.addEventListener\("resize", reportHeight\)/);
   const app = fs.readFileSync(path.join(__dirname, "../webapp/src/App.html"), "utf8");
   assert.match(app, /X\.weightedTotal\(w, X\.adjustmentsOf\(DATA\.rules, state\.type\)\)/, "the full page is unchanged");
+});
+
+test("panel texts: one line per profile from one map, the fixed cards note, More signals (N) computed", () => {
+  const D = require("../src/core/defaults.js");
+  const rules = D.rules();
+  assert.deepEqual(X.PROFILE_LINES, {
+    growth: "Find companies that just raised and are scaling fast.",
+    gtm_digital_advertising: "Find companies about to spend on marketing and ads.",
+    gtm_cloud_infrastructure: "Find companies building tech that needs cloud and AI capacity.",
+    gtm_recruitment: "Find companies hiring the most, right now.",
+  });
+  for (const key of Object.keys(rules.groups)) assert.ok(X.profileLine(key), `${key}: a new profile must add its line to PROFILE_LINES`);
+  assert.equal(X.profileLine("gtm_new_profile"), "", "a missing line shows nothing, no error");
+  assert.equal(X.profileLine("__proto__"), "");
+  assert.equal(X.CARDS_NOTE, "Every signal counts. Move one and the rest adjust to keep 100%.");
+  // N = every signal not on the four fixed cards, weighted and event.
+  assert.deepEqual(Object.keys(rules.groups).map((k) => [k, X.moreCount(rules, k)]), [
+    ["growth", 1], ["gtm_digital_advertising", 6], ["gtm_cloud_infrastructure", 5], ["gtm_recruitment", 5],
+  ]);
+  for (const key of Object.keys(rules.groups)) assert.equal(X.moreCount(rules, key), rules.groups[key].length - X.topSignals(rules, key).length);
+
+  const panel = fs.readFileSync(path.join(__dirname, "../webapp/src/Panel.html"), "utf8");
+  assert.match(panel, /var line = X\.profileLine\(state\.type\);/, "the panel reads the line from the map");
+  assert.match(panel, /\$\("cards-note"\)\.textContent = DATA\.ok \? X\.CARDS_NOTE : "";/);
+  assert.match(panel, /'<div class="more-label">More signals \(' \+ n \+ "\)<\/div>"/, "N is computed");
+  assert.match(panel, /<option value="" selected disabled hidden>Choose one to adjust<\/option>/);
+  assert.match(panel, /\.card\.extra\.empty \{ border-style: dashed; \}/);
+  assert.match(panel, /\(extra \? slider\(extra/, "no slider until a signal is chosen");
+  assert.match(panel, /\.profile-line \{[^}]*font-size: 12px;[^}]*color: var\(--muted\);/, "the Atlas subtitle's style (text-xs, slate-500)");
+  for (const gone of ["Additional signal", "Find companies"]) assert.ok(!panel.includes(gone), `${gone}: not hard-coded in the panel`);
 });

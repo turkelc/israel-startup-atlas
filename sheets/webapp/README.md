@@ -20,21 +20,29 @@ hour) to link the deck on `/signals`. Needs a new web app deployment version aft
 
 ## Control panel on the Atlas (`?view=panel`)
 The Atlas `/signals` page embeds the same web app as a compact, horizontal control panel above the table (stacked
-on phones). It has a **fixed height**, about 150px on a desktop: changing a signal never resizes it.
+on phones). It has a **fixed height**, 160px on a desktop: changing a tab or a signal never resizes it.
 - **Score tabs:** Growth, Digital Advertising, Cloud Infrastructure and Recruitment, with their full names.
+- **The profile's line** under the tabs changes with the tab, e.g. "Find companies that just raised and are scaling
+  fast.". It uses the Atlas subtitle's style. The texts live only in `AtlasExplorer.PROFILE_LINES`, keyed by score
+  type: a new profile must add its line there (a test checks every default profile). A profile without a line shows
+  none.
+- **Cards note**, fixed on every tab under the cards: "Every signal counts. Move one and the rest adjust to keep 100%."
+  (`CARDS_NOTE`).
 - **Five cards in one row.** Each card has a light frame; there are no nested boxes and no active state.
   - **Four fixed cards:** the selected score's four weighted signals with the highest published weight
     (`AtlasExplorer.topSignals`). Each shows the signal name, a slider and one value.
-  - **"Additional signal" card:** its heading is a native drop-down of every other signal, in two groups, "Weighted
-    signals" and "Event bonuses & penalties" (`panelCards`). The chosen signal's slider and value are in the same
-    card. A signal whose weight was changed is marked in the list, e.g. "Layoffs (penalty) (changed)". When the
-    panel opens, this card shows the first changed signal (custom weights from the iframe URL), or else the first in
-    the list (`firstExtra`).
+  - **Fifth card, labelled "More signals (N)":** N is the number of the profile's signals that are not on the fixed
+    cards, weighted and event (`moreCount`). Its heading is a native drop-down of those signals, in two groups,
+    "Weighted signals" and "Event bonuses & penalties" (`panelCards`).
+    - Before a choice, the card has a dashed border and no slider, and the drop-down reads "Choose one to adjust".
+    - After a choice, the border is normal, and the signal's slider and value appear as on the other cards.
+    - A signal whose weight was changed is marked in the list, e.g. "Layoffs (penalty) (changed)".
+    - When the panel opens with custom weights from the iframe URL, the card shows the first changed signal (`firstExtra`).
 - **Values:** only the effective share ("38%") or the points ("+8 pts", "−10 pts"). A card whose weight was moved
   shows its published value in small grey, "(was 40%)" (`cardValues`). Other shares move with it but show no
   "(was …)". There is no total on the panel; an all-zero weighting cannot be applied.
 - **Apply weights** on the right, with a small **Reset** link under it.
-- **Phones (below 640px):** the four cards are 2 × 2, the additional card is full width, and the tabs are 2 × 2. It has no
+- **Phones (below 640px):** the four cards are 2 × 2, the "More signals" label and card are full width, and the tabs are 2 × 2. It has no
 company list; the full page at the plain `/exec` URL stays as it is.
 
 - **Apply** sends `{ type: "atlas-signals-weights", v: 1, action: "apply", score, rules_version, weights }` with
