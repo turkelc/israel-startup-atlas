@@ -59,6 +59,7 @@ test("links that are not postings are rejected", () => {
   assert.match(rejected(check("Backend Engineer", "https://www.sett.ai/careers#open-roles")) ?? "", /section/);
   assert.match(rejected(check("Backend Engineer", "https://www.sett.ai/careers/")) ?? "", /board page|list page/);
   assert.match(rejected(check("Backend Engineer", "https://www.sett.ai/jobs", SETT, null)) ?? "", /list page/);
+  assert.match(rejected(check("Backend Engineer", "https://www.sett.ai/careers?pos_title=backend-engineer")) ?? "", /board page|list page/, "a title without an id is not a posting id");
   assert.match(rejected(check("Backend Engineer", "https://www.linkedin.com/jobs/search?keywords=sett")) ?? "", /another site/);
 });
 
@@ -82,6 +83,10 @@ test("real postings pass unchanged", () => {
   const ok = (r: ReturnType<typeof check>, title: string) => assert.deepEqual(r, { title });
   ok(check("Senior Backend Engineer", "https://www.sett.ai/careers/?id=4F.A12"), "Senior Backend Engineer");
   ok(check("Data Analyst", "https://www.sett.ai/careers?uid=12345"), "Data Analyst");
+  // Cycode keeps the posting id in ?pos_id=: on a list path or the board's own path it is still one posting.
+  ok(check("Backend Engineer", "https://www.sett.ai/careers/?pos_title=backend-engineer&pos_id=FF.049"), "Backend Engineer");
+  ok(check("DevOps Team Lead", "https://www.sett.ai/careers?pos_id=10.96B", SETT, "https://www.sett.ai/careers"), "DevOps Team Lead");
+  ok(check("Channel Account Manager", "https://www.sett.ai/careers/position/?pos_title=channel-account-manager&pos_id=4C.37D"), "Channel Account Manager");
   ok(check("Product Manager", "https://www.sett.ai/careers/product-manager/"), "Product Manager");
   ok(check("Growth Engineer CTO Office", "https://rylo.com/jobs/growth-engineer", RYLO, "https://rylo.com/careers"), "Growth Engineer CTO Office");
   // The same company spelled with a hyphen in its careers domain.

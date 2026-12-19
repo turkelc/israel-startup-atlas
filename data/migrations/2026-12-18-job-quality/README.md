@@ -1,6 +1,15 @@
 # Scraped job rows that are not postings (18 Dec 2026)
 
-**Status: not applied yet.** Data only: **no schema change**. Branch `job-quality`.
+**Status: not applied, and not needed as written (19 Dec).** Data only: **no schema change**. Branch `job-quality`.
+
+**19 Dec update:**
+- After the merge, the nightly jobs sync removed 88 of the 92 listed rows by itself (public export of 19 Dec, 13:12 UTC).
+  The sync rebuilds `job_postings` from the board with the new check, and `job_history` closes missing jobs with its
+  own `closed` events.
+- Four rows are left: Tenna "Join Us!", LayerX "Life At Akamai" (twice) and "Workplace Diversity". The new check
+  rejects all four, so those two companies have not synced successfully since the merge.
+- `leftover-check.sql` is read-only and shows why.
+- `apply.sql` step 2 **deletes** rows from `job_postings`. Do not run it as written.
 
 ## What happened
 The generic career-page scraper (`ats_provider = 'web'`) saved links that are not job postings. The review queue's 42
