@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { companies, newsSignals, syncLogs } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
 import { parseUsdFromText } from "./format";
+import { mentionsCompanyName } from "./news-visibility";
 
 interface FeedConfig {
   name: string;
@@ -227,14 +228,8 @@ export async function syncNewsFeeds() {
             : feed.name;
         const publishedAt = normalizeDate(item.pubDate ?? item.published ?? item.updated);
 
-        const combinedLower = `${title} ${summary}`.toLowerCase();
-        const matchedCompany = allCompanies.find((c) => {
-          const nameLower = c.name.toLowerCase();
-          if (nameLower.length <= 3) {
-            return new RegExp(`\\b${nameLower}\\b`, "i").test(combinedLower);
-          }
-          return combinedLower.includes(nameLower);
-        });
+        // The name as a whole word: "Al-Monitor" does not name the company "Onit", nor "support" the company "Port".
+        const matchedCompany = allCompanies.find((c) => mentionsCompanyName(`${title} ${summary}`, c.name));
 
         const detectedAmountUsd = parseUsdFromText(`${title} ${summary}`);
         const signalType = classifySignal(title, summary);

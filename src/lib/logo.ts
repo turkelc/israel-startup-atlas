@@ -6,6 +6,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { companies } from "@/db/schema";
+import { isParkingHost, parkedReason } from "./parked-domain";
 
 export const faviconUrl = (domain: string) =>
   `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`;
@@ -60,6 +61,23 @@ export function logoFromHtml(html: string, baseUrl: string): string | null {
   return null;
 }
 
+const WHITE = /^(#fff|#ffffff|#fffffff?f|white|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\)|rgba\(\s*255\s*,\s*255\s*,\s*255\s*,[^)]*\))$/i;
+
+/**
+ * An SVG drawn only in white (QuamCore's icon is white on a transparent background, made for a dark tab): on the
+ * white logo tile it shows nothing. True when every fill and stroke it sets is white or none and it sets at least
+ * one white; an SVG with no colours (black by default), any other colour, a gradient or an embedded image is fine.
+ */
+export function svgInvisibleOnWhite(svg: string): boolean {
+  if (!/<svg\b/i.test(svg)) return false;
+  if (/<(image|linearGradient|radialGradient|pattern)\b/i.test(svg)) return false;
+  const colors = [...svg.matchAll(/\b(?:fill|stroke|stop-color|color)\s*[:=]\s*["']?\s*([^"';>]+?)\s*(?:["';>]|$)/gi)].map((m) => m[1].trim().toLowerCase());
+  const painted = colors.filter((c) => c !== "none" && c !== "transparent" && c !== "currentcolor" && c !== "inherit");
+  if (painted.length === 0 || !painted.every((c) => WHITE.test(c))) return false;
+  // Elements that draw with the default black fill: a shape without a fill of its own, inside no white-filled group.
+  return !/<(path|polygon|rect|circle|ellipse|text)\b(?![^>]*\bfill\s*[:=])(?![^>]*style\s*=\s*["'][^"']*fill)[^>]*>/i.test(svg) || /<(svg|g)\b[^>]*\bfill\s*[:=]\s*["']?\s*(#fff|#ffffff|white)/i.test(svg);
+}
+
 /** Does this URL serve a real image (not an HTML error page or an empty file)? */
 async function isImage(url: string): Promise<boolean> {
   const controller = new AbortController();
@@ -69,7 +87,10 @@ async function isImage(url: string): Promise<boolean> {
     if (!res.ok) return false;
     const type = res.headers.get("content-type") || "";
     const body = await res.arrayBuffer();
-    return /image|icon|svg|octet-stream/.test(type) && body.byteLength > 200;
+    if (!(/image|icon|svg|octet-stream/.test(type) && body.byteLength > 200)) return false;
+    // A white-only SVG is invisible on the white tile: not a logo (the next candidate, or the initials, instead).
+    const head = Buffer.from(body.slice(0, 200_000)).toString("utf8");
+    return !svgInvisibleOnWhite(head);
   } catch {
     return false;
   } finally {
@@ -83,8 +104,10 @@ async function isImage(url: string): Promise<boolean> {
  */
 export async function findLogo(website: string, html?: string): Promise<string> {
   const page = html ? { html, finalUrl: website } : await fetchHtml(website);
+  // A parked or for-sale domain shows the marketplace's logo, not the company's.
+  if (page && parkedReason(page.finalUrl, page.html)) return "";
   const declared = page ? logoFromHtml(page.html, page.finalUrl) : null;
-  if (declared && (await isImage(declared))) return declared;
+  if (declared && !isParkingHost(declared) && (await isImage(declared))) return declared;
   try {
     const ico = new URL("/favicon.ico", page?.finalUrl || website).toString();
     if (await isImage(ico)) return ico;

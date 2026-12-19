@@ -400,7 +400,7 @@ export async function verifyRound(roundId: number) {
   // The type of a round recorded as "Undisclosed": only a stage written in the matched articles, in the sentence
   // with this round's amount (round-type-text.ts), never the model's say alone or a guess from earlier rounds.
   let notes = round.notes;
-  const typed = roundTypeUnknown(roundType) ? roundTypeFromArticles(articles, amount) : null;
+  const typed = roundTypeUnknown(roundType) ? roundTypeFromArticles(articles, amount, round.postMoneyValuationUsd) : null;
   if (typed) {
     roundType = typed.type;
     notes = withTypeNote(round.notes, typed);

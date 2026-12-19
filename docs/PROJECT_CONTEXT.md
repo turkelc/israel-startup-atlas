@@ -61,13 +61,16 @@ and names new ones with the display name. Investors' `focusSectorsList` = top 3 
 companies (incl. origin, website_status, israel_evidence, logo_url, enriched_at, history_checked_at,
 hidden_reason), funding_rounds (verify_status, verify_sources, verified_at, reported_total_usd),
 round_investors (is_lead, source_count, source_urls), investors (portfolio_url, israel_only, crawl_status),
-investor_portfolio, acquisitions (exit_type), job_postings (first_seen_at), news_signals, sync_logs, meta,
+investor_portfolio, acquisitions (exit_type), job_postings (first_seen_at), news_signals (is_tech, tech_reason,
+hidden_reason; Turso migration `data/migrations/2026-12-19-news-tech/`), sync_logs, meta,
 portfolio_skips, company_events + company_event_sources (news events of Atlas companies; DDL in
 `src/db/events-ddl.ts`, Turso migration `data/migrations/2026-12-16-company-events/`).
 `hidden_reason` hides a company everywhere (never deleted): menu text, people, funds, non-Israeli, duplicates.
 
 ### Pipeline modules (`src/lib/`)
-- `news-sync.ts` + `news-extract.ts`: RSS (CTech, Globes, Google News) → Gemini extraction → events.
+- `news-sync.ts` + `news-extract.ts`: RSS (CTech, Globes, Google News) → Gemini extraction → events. The same call
+  returns `is_tech` per headline; the news list (`news-visibility.ts`) needs a company or deal link or `is_tech = 1`,
+  non-tech headlines get `hidden_reason`; company links need the name as a whole word.
   Kinds: funding, acquisition, ipo (completed listings only, not filings or plans; exchange + ticker in
   `acquirer`, `valuation_musd` = value at the IPO price). The keyword pre-filter includes IPO words.
 - `company-events.ts`: company events (appointments, offices, hiring plans, launches, partnerships, acquisitions
@@ -78,7 +81,12 @@ portfolio_skips, company_events + company_event_sources (news events of Atlas co
 - `enrich.ts`: website lookup (Gemini Search + domain guesses) and verification score ≥1.5
   (name in title + tagline/sector words + Israel evidence + Gemini-suggested); `retryWebsites` weekly for
   unverified; non-destructive (marks unverified, never deletes). `src/db/overrides.ts` = manual website fixes
-- `logo.ts`: logo from site HTML (apple-touch-icon > svg > largest), served via `/api/logo?d=domain`
+- `logo.ts`: logo from site HTML (apple-touch-icon > svg > largest), served via `/api/logo?d=domain`; a white-only
+  SVG (invisible on the white tile) is rejected
+- `parked-domain.ts`: a site that redirects to, or is served by, a domain-parking/marketplace host (aftermarket,
+  sedo, afternic, nameagents, …) or offers the domain for sale is never stored as a website (enrich, portfolio) or logo
+- `SHOW_NEWS` (`news-visibility.ts`): one switch for every news headline list (overview box, company pages); off since
+  the 19 Dec 2026 launch. News ingestion, extraction and the is_tech verdict keep running
 - `ats-registry.ts`, `ats-sync.ts`, `discovery.ts`: jobs from Greenhouse, Lever, Ashby, Workable,
   SmartRecruiters, Comeet + generic career pages; button texts like "View details" filtered out.
   Jobs are replaced on every sync; `first_seen_at` is carried over by externalId. `postedAt` = the ATS's real

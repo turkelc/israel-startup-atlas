@@ -256,6 +256,10 @@ export const newsSignals = sqliteTable("news_signals", {
   detectedAmountUsd: integer("detected_amount_usd"),
   extractedAt: text("extracted_at"),
   fetchedAt: text("fetched_at").notNull(),
+  // The extraction's verdict: about tech, startups, VC or the Israeli tech economy (1/0; null = never judged).
+  isTech: integer("is_tech"),
+  techReason: text("tech_reason"),
+  hiddenReason: text("hidden_reason"), // set: left out of every news list (never deleted)
 });
 
 export const syncLogs = sqliteTable("sync_logs", {
