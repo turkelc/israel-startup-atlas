@@ -147,7 +147,8 @@ export function checkScrapedJob(job: ScrapedJob, company: Co, all: Co[]): { titl
   if (u.hash && u.hash.length > 1 && !/^#\/?(job|position|p)\b/i.test(u.hash)) return { problem: "a section of the page, not a posting" };
   const board = job.boardUrl ? job.boardUrl.replace(/[#?].*$/, "").replace(/\/+$/, "").toLowerCase() : null;
   const link = job.applyUrl.replace(/[#?].*$/, "").replace(/\/+$/, "").toLowerCase();
-  const postingId = /(^|&)(uid|id|gh_jid|jid|jobid|job_id|pid|position|posting)=/i.test(u.search.slice(1));
+  // A posting id in the query (Cycode ?pos_id=): the link is one posting, even on the board's or a list's path.
+  const postingId = /(^|&)(uid|id|gh_jid|jid|jobid|job_id|pid|pos_id|position|posting)=/i.test(u.search.slice(1));
   if (board && link === board && !postingId) return { problem: "the board page, not a posting" };
   if (!postingId && /\/(careers|jobs|positions|openings|join-us)$/i.test(u.pathname.replace(/\/+$/, ""))) return { problem: "a list page, not a posting" };
   // A posting on the company's own site or on a job board; a page of another site is not the company's posting.
