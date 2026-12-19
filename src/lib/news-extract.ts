@@ -17,6 +17,7 @@ import { israeliEvidenceFound, NOT_ISRAELI_IN_SOURCE } from "./company-guards";
 import { SECTORS as TAXONOMY } from "./sectors";
 import { outletEvidence, trustedIsraeliOutlet } from "./outlets";
 import { cleanDetails, EVENT_HINT, EVENT_TYPES, FUNCTIONS, matchCompany, recordNewsEvent, type EventType } from "./company-events";
+import { fillSpareSlots, techVerdict } from "./news-visibility";
 
 const SECTORS = [...TAXONOMY]; // one list for the whole app (src/lib/sectors.ts)
 
@@ -26,6 +27,8 @@ const DEAL_HINT = /\b(raise[sd]?|funding|series [a-h]|seed|pre-seed|valuation|va
 interface Extracted {
   i: number;
   is_deal: boolean;
+  is_tech?: boolean | null;
+  tech_reason?: string | null;
   kind: "funding" | "acquisition" | "ipo";
   company: string;
   acquirer?: string | null;
@@ -59,6 +62,8 @@ const SCHEMA = {
     properties: {
       i: { type: "INTEGER" },
       is_deal: { type: "BOOLEAN" },
+      is_tech: { type: "BOOLEAN" },
+      tech_reason: { type: "STRING" },
       kind: { type: "STRING", enum: ["funding", "acquisition", "ipo"] },
       company: { type: "STRING" },
       acquirer: { type: "STRING", nullable: true },
@@ -83,12 +88,13 @@ const SCHEMA = {
       headcount: { type: "STRING", nullable: true },
       acquired: { type: "STRING", nullable: true },
     },
-    required: ["i", "is_deal", "kind", "company"],
+    required: ["i", "is_deal", "is_tech", "tech_reason", "kind", "company"],
   },
 };
 
 export const PROMPT = (list: string) => `You turn news headlines into startup deal records for a database of Israeli tech.
-Return one object per headline that reports a COMPLETED funding round, acquisition or IPO where the startup, acquired or listed company is Israeli or Israeli-founded.
+Return exactly one object for EVERY headline, with its index "i". Set is_deal=true only for a headline that reports a COMPLETED funding round, acquisition or IPO where the startup, acquired or listed company is Israeli or Israeli-founded.
+"is_tech" (every headline): true when the headline is about technology, tech companies, startups, venture capital or investors, or the Israeli tech economy (tech jobs, exits, tech policy); false for politics, elections, war and security news, diplomacy, general economy and other topics that do not concern tech. "tech_reason": why, in under 10 words.
 Each headline starts with its date and its outlet in brackets. Israeli outlets (CTech, Calcalist, Globes, Geektime, Times of Israel, Haaretz, Ynet) mostly cover Israeli companies without saying so in the headline: from these outlets, return a completed deal (is_deal=true) unless the text says the company is not Israeli, and set israeli_evidence to null when the text does not state it.
 kind: "funding" for a round, "acquisition" for a purchase, "ipo" only when the shares have actually started trading (priced and listed, first trading day). An IPO filing, plan, "considering", "preparing" or confidential submission is not a deal.
 Set is_deal=false (or omit) for: fund launches by VCs, grants, government programs, rumours or "in talks", IPO plans, layoffs, product news, market reports, opinion.
@@ -198,7 +204,10 @@ export async function extractPendingSignals(max = MAX_CANDIDATES) {
   const atlas = await db.select({ id: companies.id, slug: companies.slug, name: companies.name, hiddenReason: companies.hiddenReason }).from(companies);
 
   // Headlines with no deal words are closed without a model call; the rest go newest first.
-  const { closed, candidates, waiting } = extractionQueue(pending, max);
+  // Headlines without deal words fill the empty places of the calls made anyway, for their tech verdict (no extra call).
+  const queue = extractionQueue(pending, max);
+  const { closed, candidates } = fillSpareSlots(queue.candidates, queue.closed, BATCH);
+  const waiting = queue.waiting;
   for (const s of closed) await db.update(newsSignals).set({ extractedAt: now, signalType: "Ecosystem" }).where(eq(newsSignals.id, s.id));
 
   let events = 0, created = 0, errors = 0, batches = 0, companyEvents = 0;
@@ -219,6 +228,7 @@ export async function extractPendingSignals(max = MAX_CANDIDATES) {
     }
     const byIndex = new Map(out.filter((d) => d.is_deal && d.company).map((d) => [d.i, d]));
     const eventByIndex = new Map(out.filter((d) => d.event_type && d.event_type !== "none" && d.event_company).map((d) => [d.i, d]));
+    const answerByIndex = new Map(out.map((d) => [d.i, d]));
     for (let k = 0; k < batch.length; k++) {
       const s = batch[k];
       const d = byIndex.get(k);
@@ -283,6 +293,8 @@ export async function extractPendingSignals(max = MAX_CANDIDATES) {
           signalType: d ? (d.kind === "acquisition" ? "Acquisition" : d.kind === "ipo" ? "IPO" : "Funding") : eventRecorded ? "Company event" : "Ecosystem",
           matchedCompanyId: matched,
           detectedAmountUsd: d ? M(d.amount_musd) : null,
+          // Non-tech headlines (no deal, no company event) are hidden from the news list, never deleted.
+          ...techVerdict(answerByIndex.get(k), { deal: Boolean(d), event: eventRecorded }),
         })
         .where(eq(newsSignals.id, s.id));
     }

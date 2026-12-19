@@ -203,6 +203,9 @@ function initializeTables(sqlite: Database.Database) {
   addColumn("companies", "created_at", "TEXT"); // Turso: data/migrations/2026-12-15-created-at
   addColumn("acquisitions", "created_at", "TEXT");
   addColumn("acquisitions", "other_sources", "TEXT"); // Turso: data/migrations/2026-12-17-exit-dedupe/schema.sql
+  addColumn("news_signals", "is_tech", "INTEGER"); // Turso: data/migrations/2026-12-19-news-tech/schema.sql
+  addColumn("news_signals", "tech_reason", "TEXT");
+  addColumn("news_signals", "hidden_reason", "TEXT");
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS investor_aliases (
       alias_key TEXT PRIMARY KEY,

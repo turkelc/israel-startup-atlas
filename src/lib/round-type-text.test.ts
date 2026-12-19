@@ -43,6 +43,31 @@ test("the stage written in the sentence with this round's amount", async () => {
   assert.deepEqual(roundTypeFromArticles([{ url: "a", text: CTECH_BODY }, { url: "b", text: TFN_TEXT }], 1e9), { type: "Series H", quote: "Series H round", url: "b" });
 });
 
+test("another round's valuation, or another story after ' | ', does not name this round's stage (19 Dec backfill)", async () => {
+  const { roundTypeWrittenIn, roundTypeFromArticles } = await import("./round-type-text");
+  // Google News headlines for Cyera's $1B round at $20B: one is the earlier $1B Series G at $12B.
+  const H = { url: "securities.io", text: "Cyera Secures $1 Billion Series H at $20 Billion Valuation" };
+  const G = { url: "older", text: "Cyera lands $1B Series G at $12B valuation as cyber funding surges" };
+  assert.equal(roundTypeFromArticles([H, G], 1e9), null, "without the valuation the two stages conflict");
+  assert.deepEqual(roundTypeFromArticles([H, G], 1e9, 20e9), { type: "Series H", quote: "Series H", url: "securities.io" });
+  assert.equal(roundTypeWrittenIn(G.text, 1e9, 20e9), null, "$12B is not this round's $20B");
+  assert.equal(roundTypeWrittenIn("Acme raises $10M Series A at a valuation of $95 million", 10e6, 100e6)?.type, "Series A", "within 10%");
+  assert.equal(roundTypeWrittenIn("Acme raises $10M Series A, valued at $300 million", 10e6, 100e6), null, "valued at");
+  assert.equal(roundTypeWrittenIn("Acme raises $10M Series A", 10e6, 100e6)?.type, "Series A", "no valuation stated: the amount decides");
+  // A newsletter headline that joins two stories (Antidote Health, 3 Dec 2026).
+  const both = "Antidote Health Secures $200M at $1.2B Valuation | Fault Line Announces £2.3M Pre-Seed Round";
+  assert.equal(roundTypeWrittenIn(both, 200e6), null, "the Pre-Seed is Fault Line's");
+  assert.equal(roundTypeWrittenIn("Antidote Health Raises $200M Series B | Other Co raises $5M", 200e6)?.type, "Series B");
+  // A stage written right after a smaller amount is that part's (Capitolis, Novella).
+  assert.equal(roundTypeWrittenIn("Capitolis has raised $220 million in new financing, including a $120 million Series E equity round that values the company at $1.9 billion.", 220e6), null);
+  assert.equal(roundTypeWrittenIn("Novella has raised $21 million to date, including a recently closed $16 million Series A round.", 21e6), null);
+  assert.equal(roundTypeWrittenIn("Novella has raised $21 million to date, including a recently closed $16 million Series A round.", 16e6)?.type, "Series A", "the $16 million round itself");
+  assert.equal(roundTypeWrittenIn("Upwind Security closes $400M Series C at $3.8B valuation", 400e6, 3.8e9)?.type, "Series C");
+  assert.equal(roundTypeWrittenIn("Act Security emerged from stealth with $60M across a $20M seed and $40M Series A. ChipAgents raised $60 million in Series A2 funding.", 60e6), null, "a sum of two rounds settles nothing, whatever else the page says");
+  assert.equal(roundTypeWrittenIn("The capital raised consists of a $16 million pre-Seed round led by Index Ventures, and an expanded Seed round that brought total funding to $66 million.", 66e6), null, "NewCore");
+  assert.equal(roundTypeWrittenIn("Acme raised $40 million in a Series B", 40e6)?.type, "Series B", "\"in a\" after this round's amount");
+});
+
 test("Cyera backfill: the full run finds 'Series H' in another report's headline, notes the source, no model call", async () => {
   const { sqlite } = await import("@/db");
   const { resolveRoundSources } = await import("./source-resolve");
