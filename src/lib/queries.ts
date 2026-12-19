@@ -1,7 +1,7 @@
 import { ofVisibleCompanies, visibleCompanyIds } from "./visibility";
 import { recentCompanyEvents, type EventView } from "./company-events";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
-import { showInNewsList } from "./news-visibility";
+import { SHOW_NEWS, showInNewsList } from "./news-visibility";
 import { db } from "@/db";
 import {
   companies,
@@ -59,9 +59,10 @@ export async function getEcosystemOverview() {
   );
   const allJobs = visibleJobs(await db.select().from(jobPostings), new Set(allCompanies.map((c) => c.id)));
   // The news list: hidden headlines left out; one with no company or deal link needs the model's tech verdict.
-  const allSignals = (await db.select().from(newsSignals).orderBy(desc(newsSignals.publishedAt)).limit(400))
-    .filter(showInNewsList)
-    .slice(0, 12);
+  // SHOW_NEWS off: no headline is read or returned (the box is hidden; the pipeline still runs).
+  const allSignals = SHOW_NEWS
+    ? (await db.select().from(newsSignals).orderBy(desc(newsSignals.publishedAt)).limit(400)).filter(showInNewsList).slice(0, 12)
+    : [];
   const recentLogs = await db
     .select()
     .from(syncLogs)
@@ -212,7 +213,7 @@ export async function getEcosystemOverview() {
     yearRounds,
     topInvestors,
     recentRounds,
-    recentAcquisitions: allAcquisitions.slice(0, 6).map((a) => ({
+    recentAcquisitions: allAcquisitions.slice(0, 8).map((a) => ({
       ...a,
       targetSlug: a.targetCompanyId ? companyMap.get(a.targetCompanyId)?.slug ?? null : null,
     })),
@@ -416,7 +417,7 @@ export async function getCompanyProfile(slug: string) {
     triggerCompanyScanInBackground(company.slug);
   }
 
-  const signals = await db
+  const signals = !SHOW_NEWS ? [] : await db
     .select()
     .from(newsSignals)
     .where(and(eq(newsSignals.matchedCompanyId, company.id), isNull(newsSignals.hiddenReason)))

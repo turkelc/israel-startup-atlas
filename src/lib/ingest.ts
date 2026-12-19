@@ -360,8 +360,9 @@ function roundLabel(t: string) {
 
 /** Recompute every company-level number from its events. */
 export async function recomputeCompany(companyId: number) {
-  const rounds = (await db.select().from(fundingRounds).where(eq(fundingRounds.companyId, companyId))).sort((a, b) =>
-    b.announcedDate.localeCompare(a.announcedDate)
+  // Newest first; rounds announced the same day (Seed and Series A together) put the later-recorded one first.
+  const rounds = (await db.select().from(fundingRounds).where(eq(fundingRounds.companyId, companyId))).sort(
+    (a, b) => b.announcedDate.localeCompare(a.announcedDate) || b.id - a.id
   );
   const exits = (await db.select().from(acquisitions).where(eq(acquisitions.targetCompanyId, companyId))).sort((a, b) =>
     b.announcedDate.localeCompare(a.announcedDate)

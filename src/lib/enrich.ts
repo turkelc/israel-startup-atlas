@@ -14,6 +14,7 @@ import { probeBoards } from "./ats-registry";
 import { syncCompanyJobs } from "./ats-sync";
 import { domainOf, normalizeName } from "./ingest";
 import { fetchHtml, findLogo } from "./logo";
+import { parkedReason } from "./parked-domain";
 
 const STOP = new Set(["platform", "company", "startup", "based", "their", "which", "about", "systems", "technology", "solutions", "enterprise", "companies", "using", "with", "from", "into", "global", "management", "software", "digital", "smart", "online", "services", "solution", "powered", "leading", "world", "teams", "business", "businesses", "products", "product", "modern", "people"]);
 
@@ -102,6 +103,8 @@ export interface VerifiedSite {
 async function verifySite(url: string, name: string, tagline: string, sector = "", suggested = false): Promise<VerifiedSite | null> {
   const page = await fetchHtml(url, 7000);
   if (!page) return null;
+  // A lapsed domain on a parking/marketplace page still carries the name: never the company's site.
+  if (parkedReason(page.finalUrl, page.html)) return null;
   const lower = page.html.toLowerCase();
   const head = (lower.match(/<title[^>]*>([\s\S]*?)<\/title>/)?.[1] ?? "") + " " + (lower.match(/og:site_name"\s+content="([^"]+)"/)?.[1] ?? "");
   const flat = (t: string) => t.replace(/[^a-z0-9]/g, "");

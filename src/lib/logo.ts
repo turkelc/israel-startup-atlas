@@ -6,6 +6,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { companies } from "@/db/schema";
+import { isParkingHost, parkedReason } from "./parked-domain";
 
 export const faviconUrl = (domain: string) =>
   `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`;
@@ -103,8 +104,10 @@ async function isImage(url: string): Promise<boolean> {
  */
 export async function findLogo(website: string, html?: string): Promise<string> {
   const page = html ? { html, finalUrl: website } : await fetchHtml(website);
+  // A parked or for-sale domain shows the marketplace's logo, not the company's.
+  if (page && parkedReason(page.finalUrl, page.html)) return "";
   const declared = page ? logoFromHtml(page.html, page.finalUrl) : null;
-  if (declared && (await isImage(declared))) return declared;
+  if (declared && !isParkingHost(declared) && (await isImage(declared))) return declared;
   try {
     const ico = new URL("/favicon.ico", page?.finalUrl || website).toString();
     if (await isImage(ico)) return ico;

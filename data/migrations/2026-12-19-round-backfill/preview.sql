@@ -5,7 +5,7 @@
 
 -- 1. Stages: each round as it is now (expect round_type 'Undisclosed' on all 6)
 SELECT r.id, c.slug, r.round_type AS now, CASE r.id WHEN 1005 THEN 'Series H' WHEN 997 THEN 'Series B' WHEN 449 THEN 'Series B' WHEN 447 THEN 'Seed + Series A' WHEN 425 THEN 'Series C' WHEN 353 THEN 'Pre-Seed' END AS new_type,
-  CASE r.id WHEN 1005 THEN 'https://aifundingtracker.com/cyera-funding/' WHEN 997 THEN 'https://www.ynetnews.com/business/article/bjbqvpcx7e' WHEN 449 THEN 'https://en.wowtale.net/2026/12/06/236299/' WHEN 447 THEN 'https://www.unite.ai/ora-raises-75m-across-seed-and-series-a-to-build-an-agent-ready-web/' WHEN 425 THEN 'https://www.globenewswire.com/news-release/2026/10/28/3390753/0/en/upwind-closes-400-million-series-c-at-3-8-billion-valuation-as-revenue-quadruples-in-2026.html' WHEN 353 THEN 'https://thesaasnews.com/news/horizon-trade-raises-2m-pre-seed' END AS source
+  CASE r.id WHEN 1005 THEN 'https://www.cyera.com/blog/building-agentic-enterprise-security-brain' WHEN 997 THEN 'https://www.ynetnews.com/business/article/bjbqvpcx7e' WHEN 449 THEN 'https://en.wowtale.net/2026/12/06/236299/' WHEN 447 THEN 'https://www.unite.ai/ora-raises-75m-across-seed-and-series-a-to-build-an-agent-ready-web/' WHEN 425 THEN 'https://www.globenewswire.com/news-release/2026/10/28/3390753/0/en/upwind-closes-400-million-series-c-at-3-8-billion-valuation-as-revenue-quadruples-in-2026.html' WHEN 353 THEN 'https://thesaasnews.com/news/horizon-trade-raises-2m-pre-seed' END AS source
 FROM funding_rounds r JOIN companies c ON c.id = r.company_id WHERE r.id IN (1005, 997, 449, 447, 425, 353) ORDER BY r.id DESC;
 
 -- 2. Investors: rounds that get investors, with how many they have now (expect 0 on all 33) and how many are added

@@ -11,6 +11,12 @@
  *     name the company "Onit", "support" does not name "Port".
  */
 
+/**
+ * The one switch for showing news headlines anywhere on the site (overview box, company pages, their JSON APIs).
+ * Off for the public launch (19 Dec 2026): ingestion, the extraction call and the is_tech verdict keep running.
+ */
+export const SHOW_NEWS = false;
+
 /** Labels the extraction gives a headline that reports a deal or a verified company event. */
 export const LINKED_SIGNAL_TYPES = ["Funding", "Acquisition", "IPO", "Company event"] as const;
 

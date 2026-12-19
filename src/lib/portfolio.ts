@@ -14,6 +14,7 @@ import { db } from "@/db";
 import { companies, investors, investorPortfolio, portfolioSkips, syncLogs } from "@/db/schema";
 import { SEED_FUNDS } from "@/db/seed-funds";
 import { fetchHtml, findLogo } from "./logo";
+import { parkedReason } from "./parked-domain";
 import { siteIsraelEvidence, findWebsite, domainCandidates } from "./enrich";
 import { geminiJson, hasGemini } from "./gemini";
 import { domainOf, normalizeName, resolveCompany } from "./ingest";
@@ -333,6 +334,11 @@ export async function crawlFund(investorId: number, log: (s: string) => void = (
         if (!company) {
           const site = await fetchHtml(cand.website, 10000);
           if (!site) return void skipped++; // not remembered: often a passing timeout
+          const parked = parkedReason(site.finalUrl, site.html);
+          if (parked) {
+            await remember(original, `parked domain: ${parked}`);
+            return void skipped++;
+          }
           const realDomain = domainOf(site.finalUrl) || domain;
           company = byDomain.get(realDomain);
           if (!company && cand.name) {

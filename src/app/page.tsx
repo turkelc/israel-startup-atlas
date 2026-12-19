@@ -19,6 +19,7 @@ import { DigestSubscribe, DIGEST_LINE } from "@/components/DigestSubscribe";
 import { digestFormUrl } from "@/lib/digest-form";
 import type { Metadata } from "next";
 import { pageMeta } from "@/lib/site";
+import { SHOW_NEWS } from "@/lib/news-visibility";
 
 export const metadata: Metadata = pageMeta("/");
 
@@ -39,9 +40,9 @@ export default async function HomePage() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 lg:gap-6">
           <div className="max-w-2xl">
             <p className="text-sm text-slate-300 leading-relaxed">
-              Track Israeli startups, funding rounds, post-money valuations,
-              active VCs, M&A exits, live ATS job openings, and ecosystem news
-              signals in one structured database.
+              {SHOW_NEWS
+                ? "Track Israeli startups, funding rounds, post-money valuations, active VCs, M&A exits, live ATS job openings, and ecosystem news signals in one structured database."
+                : "Track Israeli startups, funding rounds, post-money valuations, active VCs, M&A exits and live ATS job openings in one structured database."}
             </p>
           </div>
           <div className="flex flex-col gap-1.5 shrink-0 lg:items-end">
@@ -179,7 +180,7 @@ export default async function HomePage() {
         </div>
       </FundingExplorer>
 
-      {/* Top Investors & Acquisitions & News Signals */}
+      {/* Top Investors, and News Signals (SHOW_NEWS) or Recent M&A Exits */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
@@ -219,6 +220,7 @@ export default async function HomePage() {
           </div>
         </div>
 
+        {SHOW_NEWS ? (
         <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -296,6 +298,39 @@ export default async function HomePage() {
             </div>
           )}
         </div>
+        ) : (
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">Recent M&amp;A Exits</h2>
+              <p className="text-xs text-slate-500">Latest acquisitions and IPOs, each with its source</p>
+            </div>
+            <Link href="/rounds" className="text-xs font-semibold text-blue-600 hover:underline whitespace-nowrap shrink-0">
+              All exits →
+            </Link>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {data.recentAcquisitions.map((a) => (
+              <div key={a.id} className="px-5 py-3 flex items-center justify-between gap-3 text-xs">
+                <div className="min-w-0">
+                  <div className="text-slate-700 truncate">
+                    {a.targetSlug ? (
+                      <Link href={`/companies/${a.targetSlug}`} className="font-semibold text-slate-900 hover:text-blue-600">
+                        {a.targetName}
+                      </Link>
+                    ) : (
+                      <span className="font-semibold text-slate-900">{a.targetName}</span>
+                    )}{" "}
+                    {a.exitType === "IPO" ? "listed on" : "acquired by"} <span className="font-medium">{a.acquirerName}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-400">{formatDate(a.announcedDate)}</div>
+                </div>
+                <span className="font-semibold text-slate-900 tabular-nums shrink-0">{formatUsd(a.priceUsd, "Undisclosed")}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        )}
       </div>
     </div>
   );

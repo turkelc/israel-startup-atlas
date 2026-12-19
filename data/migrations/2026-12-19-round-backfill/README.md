@@ -46,7 +46,7 @@ only when it is written in the sentence that states this round's amount (±10%).
 ## Changes: 6 stages
 | Round | Company | Amount | Now | New | Words | Source |
 |---|---|---|---|---|---|---|
-| 1005 | Cyera | $1B | Undisclosed | **Series H** | "Cyera Funding: $1B Series H at a $20B Valuation Led by Cyberstarts" | https://aifundingtracker.com/cyera-funding/ |
+| 1005 | Cyera | $1B | Undisclosed | **Series H** | "we have raised $1 billion in Series H funding at a $20 billion valuation" (Cyera announcement, 16 Dec 2026) | https://www.cyera.com/blog/building-agentic-enterprise-security-brain |
 | 997 | Irregular | $200M | Undisclosed | **Series B** | "Irregular announced today that it has closed a $200 million Series B funding round at a valuation of $1.5 billion" | https://www.ynetnews.com/business/article/bjbqvpcx7e |
 | 449 | Antidote Health | $200M | Undisclosed | **Series B** | "AI-Native Health Insurer Antidote Health Raises $200M Series B at $1.2B Valuation" | https://en.wowtale.net/2026/12/06/236299/ |
 | 447 | Ora | $75M | Undisclosed | **Seed + Series A** | "Ora Raises $75M Across Seed and Series A to Build an Agent-Ready Web" | https://www.unite.ai/ora-raises-75m-across-seed-and-series-a-to-build-an-agent-ready-web/ |

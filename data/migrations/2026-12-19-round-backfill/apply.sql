@@ -6,8 +6,8 @@
 -- investors yet"), so it is safe to run twice.
 
 -- A. Stages (funding_rounds.round_type; the words and the article go in notes)
--- Cyera $1000M 2026-12-16: "Cyera Funding: $1B Series H at a $20B Valuation Led by Cyberstarts" https://aifundingtracker.com/cyera-funding/
-UPDATE funding_rounds SET round_type = 'Series H', notes = CASE WHEN notes IS NULL OR notes = '' THEN 'Round type "Series H" as written in https://aifundingtracker.com/cyera-funding/' ELSE notes || ' · ' || 'Round type "Series H" as written in https://aifundingtracker.com/cyera-funding/' END
+-- Cyera $1000M 2026-12-16: "we have raised $1 billion in Series H funding at a $20 billion valuation" (Cyera announcement, 16 Dec 2026) https://www.cyera.com/blog/building-agentic-enterprise-security-brain
+UPDATE funding_rounds SET round_type = 'Series H', notes = CASE WHEN notes IS NULL OR notes = '' THEN 'Round type "Series H" as written in https://www.cyera.com/blog/building-agentic-enterprise-security-brain' ELSE notes || ' · ' || 'Round type "Series H" as written in https://www.cyera.com/blog/building-agentic-enterprise-security-brain' END
 WHERE id = 1005 AND company_id = 2 AND round_type = 'Undisclosed';
 UPDATE companies SET
   last_round_type = (SELECT fr.round_type FROM funding_rounds fr WHERE fr.company_id = 2 ORDER BY fr.announced_date DESC, fr.id DESC LIMIT 1),

@@ -83,6 +83,10 @@ portfolio_skips, company_events + company_event_sources (news events of Atlas co
   unverified; non-destructive (marks unverified, never deletes). `src/db/overrides.ts` = manual website fixes
 - `logo.ts`: logo from site HTML (apple-touch-icon > svg > largest), served via `/api/logo?d=domain`; a white-only
   SVG (invisible on the white tile) is rejected
+- `parked-domain.ts`: a site that redirects to, or is served by, a domain-parking/marketplace host (aftermarket,
+  sedo, afternic, nameagents, …) or offers the domain for sale is never stored as a website (enrich, portfolio) or logo
+- `SHOW_NEWS` (`news-visibility.ts`): one switch for every news headline list (overview box, company pages); off since
+  the 19 Dec 2026 launch. News ingestion, extraction and the is_tech verdict keep running
 - `ats-registry.ts`, `ats-sync.ts`, `discovery.ts`: jobs from Greenhouse, Lever, Ashby, Workable,
   SmartRecruiters, Comeet + generic career pages; button texts like "View details" filtered out.
   Jobs are replaced on every sync; `first_seen_at` is carried over by externalId. `postedAt` = the ATS's real

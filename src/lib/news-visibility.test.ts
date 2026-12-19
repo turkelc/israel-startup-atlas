@@ -70,3 +70,17 @@ test("extraction: one object per headline with is_tech and a reason, in the same
   assert.match(queries, /isNull\(newsSignals\.hiddenReason\)/, "the company page's news list");
   assert.match(fs.readFileSync("src/lib/news-sync.ts", "utf8"), /mentionsCompanyName\(`\$\{title\} \$\{summary\}`, c\.name\)/);
 });
+
+test("launch: news headlines hidden everywhere behind one flag; the pipeline keeps running", async () => {
+  const { SHOW_NEWS } = await import("./news-visibility");
+  assert.equal(SHOW_NEWS, false, "off for the public launch");
+  const queries = fs.readFileSync("src/lib/queries.ts", "utf8");
+  assert.match(queries, /const allSignals = SHOW_NEWS\s*\?/, "the overview reads no headline");
+  assert.match(queries, /const signals = !SHOW_NEWS \? \[\] :/, "nor the company page (and its JSON API)");
+  const page = fs.readFileSync("src/app/page.tsx", "utf8");
+  assert.match(page, /\{SHOW_NEWS \? \(/, "the news box only with the flag on");
+  assert.match(page, /Recent M&amp;A Exits/, "its place holds the recent exits");
+  const nightly = fs.readFileSync("scripts/nightly.ts", "utf8");
+  assert.match(nightly, /syncNewsFeeds\(\)/);
+  assert.match(nightly, /extractPendingSignals\(\)/);
+});
