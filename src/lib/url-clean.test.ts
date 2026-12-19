@@ -13,8 +13,8 @@ test("removes pms_ params and the email from the Upwind link", () => {
 
 test("removes utm_ params in any case, keeps functional ones in order", () => {
   assert.equal(
-    strip("https://boards.greenhouse.io/acme/jobs/1?utm_source=li&gh_jid=123&UTM_Medium=x&ref=careers"),
-    "https://boards.greenhouse.io/acme/jobs/1?gh_jid=123&ref=careers"
+    strip("https://boards.greenhouse.io/acme/jobs/1?utm_source=li&gh_jid=123&UTM_Medium=x&team=careers"),
+    "https://boards.greenhouse.io/acme/jobs/1?gh_jid=123&team=careers"
   );
 });
 
@@ -48,4 +48,25 @@ test("drops empty segments and a dangling ?", () => {
 
 test("does not throw on malformed encoding", () => {
   assert.equal(strip("https://x.com/j?a=%E0%A4%A&utm_x=1"), "https://x.com/j?a=%E0%A4%A");
+});
+
+test("removes the named tracking params (the operations sheet's list), keeps ids and look-alike names, keeps the order", () => {
+  assert.equal(
+    strip("https://www.upwind.io/careers/customer-success-manager-ca-266?ref=technadu.com"),
+    "https://www.upwind.io/careers/customer-success-manager-ca-266"
+  );
+  assert.equal(
+    strip("https://x.com/job?gclid=a&pos_title=be&FBCLID=b&pos_id=FF.049&Source=li&src=x&gh_src=y&lever-source=z&REF=q"),
+    "https://x.com/job?pos_title=be&pos_id=FF.049",
+    "any case; the other params stay in their order (no sorting)"
+  );
+  assert.equal(strip("https://x.com/job?gh_jid=7&referral=1&sourceid=2&srcset=3"), "https://x.com/job?gh_jid=7&referral=1&sourceid=2&srcset=3", "exact names only");
+  assert.equal(strip("https://x.com/job?ref"), "https://x.com/job", "a bare key too");
+});
+
+test("job keys: the named params never change a key on their own; other params keep their order", async () => {
+  const { jobKey } = await import("./job-history");
+  const k = (applyUrl: string) => jobKey({ externalId: "web-1-abc", applyUrl, title: "Backend Engineer" });
+  assert.equal(k("https://cycode.com/careers/position/?pos_title=backend-engineer&pos_id=FF.049&gh_src=li&ref=x"), k("https://cycode.com/careers/position/?pos_title=backend-engineer&pos_id=FF.049"));
+  assert.notEqual(k("https://cycode.com/careers/position/?pos_id=FF.049&pos_title=backend-engineer"), k("https://cycode.com/careers/position/?pos_title=backend-engineer&pos_id=FF.049"), "not sorted: the stored order is the key's order, as before");
 });
