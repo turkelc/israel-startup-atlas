@@ -49,6 +49,41 @@ test("jobs: only a career-page posting listed twice with one apply link is a sus
   assert.deepEqual(s.map((x) => x.item_id), ["duplicate_job:16:senior-algorithms-engineer:unspecified"]);
 });
 
+test("jobs: the posting id in the query is kept (Tenna, Cast AI, Cycode); tracking parameters are ignored", () => {
+  const job = (id, company_id, title, location, apply_url) => ({ id, company_id, title, location, source: "web", apply_url });
+  const s = D.jobSuspects([
+    // Tenna ?id=: one careers page, the posting id in the query, different places: two postings, not flagged
+    job(1, 231, "Senior Backend Engineer", "Tel Aviv, Israel", "https://tenna.com/careers/?id=4F.A12"),
+    job(2, 231, "Senior Backend Engineer", "New York, US", "https://tenna.com/careers/?id=7B.C34"),
+    // ...and the same title and place with their own ids: two openings, not flagged
+    job(3, 231, "Sales Engineer", "Tel Aviv, Israel", "https://tenna.com/careers/?id=11.AAA"),
+    job(4, 231, "Sales Engineer", "Tel Aviv, Israel", "https://tenna.com/careers/?id=22.BBB"),
+    // Cast AI ?gh_jid=: different titles: not flagged
+    job(5, 300, "Platform Engineer", "Remote", "https://cast.ai/careers/?gh_jid=4012345"),
+    job(6, 300, "Product Manager", "Remote", "https://cast.ai/careers/?gh_jid=4012346"),
+    // Cycode ?pos_id=: same title and place, different postings: not flagged
+    job(7, 301, "Security Researcher", "Tel Aviv", "https://cycode.com/careers/position/?pos_id=91"),
+    job(8, 301, "Security Researcher", "Tel Aviv", "https://cycode.com/careers/position/?pos_id=92"),
+    // Same link but for utm_source (and the parameter order, host case, fragment, trailing slash): flagged
+    job(9, 302, "Data Analyst", "Haifa", "https://acme.example/jobs/view?id=5&lang=en&utm_source=linkedin"),
+    job(10, 302, "data analyst ", "Haifa", "https://ACME.example/jobs/view/?lang=en&id=5&utm_source=x&gclid=1#apply"),
+    // A true duplicate: same link, title and place: flagged
+    job(11, 303, "QA Engineer", "Jerusalem", "https://co.example/careers/?gh_jid=77"),
+    job(12, 303, "QA Engineer", "Jerusalem", "https://co.example/careers/?gh_jid=77"),
+    // Same link and title, other place (one posting listed per place): not flagged
+    job(13, 304, "Account Executive", "London", "https://co4.example/careers/?id=9"),
+    job(14, 304, "Account Executive", "Paris", "https://co4.example/careers/?id=9"),
+  ]);
+  assert.deepEqual(s.map((x) => x.item_id), ["duplicate_job:302:data-analyst:haifa", "duplicate_job:303:qa-engineer:jerusalem"]);
+  assert.deepEqual([s[1].a.id, s[1].b.id], [11, 12]);
+  // The link as compared.
+  assert.equal(D.normLink("https://ACME.example/Jobs/View/?utm_medium=a&b=2&a=1&fbclid=z#x"), "https://acme.example/Jobs/View?a=1&b=2", "host lower case, path kept");
+  assert.equal(D.normLink("https://tenna.com/careers/?id=4F.A12"), "https://tenna.com/careers?id=4F.A12");
+  assert.equal(D.normLink("https://x.example/p?ref=a&source=b&src=c&gh_src=d&lever-source=e&UTM_Campaign=f"), "https://x.example/p");
+  assert.equal(D.normLink("https://x.example/p?referral=1&sourceid=2"), "https://x.example/p?referral=1&sourceid=2", "only the exact tracking names");
+  assert.equal(D.normLink(""), "");
+});
+
 test("roles: EX.CO and Fireblocks postings with one title are one role with their places", () => {
   const roles = S.groupRoles([
     { title: "VP Marketing", level: "VP", area: "Marketing", url: "https://ex.example/03.472", job_id: 6366, location: "Tel Aviv, Israel" },
