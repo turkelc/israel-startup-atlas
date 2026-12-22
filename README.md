@@ -57,7 +57,7 @@ included only if it meets every one of these conditions:
 - its last round was announced within the last `days` days (default 90; a whole number from 1 to 3650);
 - the last round is not seed stage (Seed, Pre-Seed, or their extensions);
 - its status is Active and it is not hidden;
-- it has a careers URL.
+- it has a careers URL that is not empty, or a known ATS (any ATS except a generic web page).
 
 Companies are sorted newest round first. Each company has these fields:
 
@@ -68,7 +68,7 @@ Companies are sorted newest round first. Each company has these fields:
 | `website` | Company website |
 | `last_round_type` | Stage of the last round |
 | `last_round_date` | Date of the last round |
-| `careers_url` | The company's careers page |
+| `careers_url` | The company's careers page; an empty string when only the ATS is known |
 | `job_source` | The company's ATS feed, in the sheet's `type: url` format (formats below) |
 
 `job_source` formats:

@@ -1,5 +1,5 @@
 /**
- * Read-only export for the daily-job-scan sheet: active, visible companies with a careers page whose last round,
+ * Read-only export for the daily-job-scan sheet: active, visible companies with a careers page or a known ATS whose last round,
  * past seed stage, was announced within the last N days (GET /api/export/funded-companies?days=90).
  */
 export interface FundedCompanyRow {
@@ -28,6 +28,12 @@ export interface FundedCompany {
 }
 
 export const DEFAULT_DAYS = 90;
+
+/** A careers URL that is not empty, or a known ATS (any provider except empty or "web"). */
+export function hasJobSource(c: Pick<FundedCompanyRow, "careersUrl" | "atsProvider">): boolean {
+  const ats = c.atsProvider?.trim() ?? "";
+  return Boolean(c.careersUrl?.trim()) || (ats !== "" && ats !== "web");
+}
 export const MAX_DAYS = 3650;
 
 /** The days query parameter: a whole number from 1 to MAX_DAYS, DEFAULT_DAYS when absent; null when invalid. */
@@ -86,8 +92,7 @@ export function fundedCompanies(rows: FundedCompanyRow[], days: number, now = ne
       (c) =>
         c.status === "Active" &&
         c.hiddenReason === null &&
-        c.careersUrl !== null &&
-        c.careersUrl.trim() !== "" &&
+        hasJobSource(c) &&
         c.lastRoundType !== null &&
         !isSeedStage(c.lastRoundType) &&
         c.lastRoundDate !== null &&
@@ -101,7 +106,7 @@ export function fundedCompanies(rows: FundedCompanyRow[], days: number, now = ne
       website: c.website,
       last_round_type: c.lastRoundType!,
       last_round_date: c.lastRoundDate!,
-      careers_url: c.careersUrl!,
+      careers_url: c.careersUrl?.trim() ?? "", // "" when only the ATS is known
       job_source: jobSource(c),
     }));
 }

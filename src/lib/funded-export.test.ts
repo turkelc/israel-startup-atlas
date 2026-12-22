@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { fundedCompanies, isSeedStage, jobSource, parseDays, type FundedCompanyRow } from "./funded-export";
+import { fundedCompanies, hasJobSource, isSeedStage, jobSource, parseDays, type FundedCompanyRow } from "./funded-export";
 
 const NOW = new Date("2026-12-22T12:00:00Z");
 const row = (o: Partial<FundedCompanyRow>): FundedCompanyRow => ({
@@ -48,7 +48,17 @@ test("job_source in the daily-job-scan sheet's type: url format", () => {
   assert.equal(ats("greenhouse", null), "");
 });
 
-test("only active, visible companies with a careers page and a post-seed round in the window, newest first", () => {
+test("careers URL not empty, or a known ATS (anything except empty or web)", () => {
+  assert.equal(hasJobSource({ careersUrl: "https://acme.io/careers", atsProvider: null }), true);
+  assert.equal(hasJobSource({ careersUrl: "https://acme.io/careers", atsProvider: "web" }), true);
+  assert.equal(hasJobSource({ careersUrl: null, atsProvider: "ashby" }), true);
+  assert.equal(hasJobSource({ careersUrl: "", atsProvider: "comeet" }), true);
+  assert.equal(hasJobSource({ careersUrl: null, atsProvider: "web" }), false);
+  assert.equal(hasJobSource({ careersUrl: "  ", atsProvider: "" }), false);
+  assert.equal(hasJobSource({ careersUrl: null, atsProvider: null }), false);
+});
+
+test("only active, visible companies with a careers page or known ATS and a post-seed round in the window, newest first", () => {
   const rows = [
     row({ name: "Old", lastRoundDate: "2026-09-01" }), // 112 days ago
     row({ name: "Edge", lastRoundDate: "2026-09-23" }), // exactly 90 days ago: kept
@@ -57,15 +67,19 @@ test("only active, visible companies with a careers page and a post-seed round i
     row({ name: "PreSeed", lastRoundType: "Pre-Seed" }),
     row({ name: "Acquired", status: "Acquired" }),
     row({ name: "Hidden", hiddenReason: "duplicate of Acme" }),
-    row({ name: "NoCareers", careersUrl: null }),
-    row({ name: "EmptyCareers", careersUrl: "" }),
+    row({ name: "AtsOnly", careersUrl: null, lastRoundDate: "2026-11-15" }), // greenhouse, no careers URL: kept
+    row({ name: "WebNoCareers", careersUrl: null, atsProvider: "web", atsBoardToken: "https://x/careers" }),
+    row({ name: "NoSource", careersUrl: "", atsProvider: null, atsBoardToken: null }),
     row({ name: "NoRound", lastRoundType: null, lastRoundDate: null }),
     row({ name: "Future", lastRoundDate: "2027-01-05" }),
     row({ name: "MonthOnly", lastRoundDate: "2026-11" }),
     row({ name: "Mid", lastRoundDate: "2026-12-01" }),
   ];
   const out = fundedCompanies(rows, 90, NOW);
-  assert.deepEqual(out.map((c) => c.name), ["Newest", "Mid", "MonthOnly", "Edge"]);
+  assert.deepEqual(out.map((c) => c.name), ["Newest", "Mid", "AtsOnly", "MonthOnly", "Edge"]);
+  const atsOnly = out.find((c) => c.name === "AtsOnly")!;
+  assert.equal(atsOnly.careers_url, "");
+  assert.equal(atsOnly.job_source, "greenhouse: https://boards-api.greenhouse.io/v1/boards/acme/jobs");
   assert.deepEqual(out[1], {
     name: "Mid",
     domain: "acme.io",
