@@ -49,6 +49,43 @@ Career pages ──► ATS detection (Greenhouse, Lever, Ashby, …) ───�
 
 **Daily update.** A GitHub Action (`.github/workflows/nightly.yml`) pulls new deals from the news, adds new companies, verifies pending rounds, fills funding history, fixes websites and logos, and refreshes jobs.
 
+## Export for the job scan
+
+`GET /api/export/funded-companies?days=90` is read-only and returns JSON for the daily-job-scan sheet. A company is
+included only if it meets every one of these conditions:
+
+- its last round was announced within the last `days` days (default 90; a whole number from 1 to 3650);
+- the last round is not seed stage (Seed, Pre-Seed, or their extensions);
+- its status is Active and it is not hidden;
+- it has a careers URL that is not empty, or a known ATS (any ATS except a generic web page).
+
+Companies are sorted newest round first. Each company has these fields:
+
+| Field | What it holds |
+|---|---|
+| `name` | Company name |
+| `domain` | Company domain |
+| `website` | Company website |
+| `last_round_type` | Stage of the last round |
+| `last_round_date` | Date of the last round |
+| `careers_url` | The company's careers page; an empty string when only the ATS is known |
+| `job_source` | The company's ATS feed, in the sheet's `type: url` format (formats below) |
+
+`job_source` formats:
+
+| ATS | `job_source` |
+|---|---|
+| Greenhouse | `greenhouse: https://boards-api.greenhouse.io/v1/boards/<token>/jobs` |
+| Lever | `lever: https://api.lever.co/v0/postings/<token>` |
+| Ashby | `ashby: https://api.ashbyhq.com/posting-api/job-board/<token>` |
+| Workable | `workable: https://apply.workable.com/<token>/` |
+| SmartRecruiters | `smartrecruiters: https://careers.smartrecruiters.com/<token>` |
+| Comeet (uid and token) | `comeet-api: https://www.comeet.co/careers-api/2.0/company/<uid>/positions?token=<token>` |
+| Unknown or generic web page | empty string |
+
+The Comeet token is the public careers-page token that Comeet embeds in each company's own careers page. Logic:
+`src/lib/funded-export.ts`.
+
 ## Tech stack
 
 Next.js 15 (App Router) · React 19 · TypeScript · Tailwind CSS · Drizzle ORM · SQLite locally / Turso (libSQL) in production · Gemini API with Google Search grounding · GitHub Actions · Vercel
