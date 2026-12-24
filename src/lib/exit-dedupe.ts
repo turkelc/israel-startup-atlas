@@ -8,7 +8,10 @@
  * - a candidate with the same buyer name (normalized) is the same exit;
  * - when one of the two buyer names is a description ("an Israeli company") or Hebrew, it is the same exit: the
  *   report becomes one more source and the exit keeps the most specific buyer name (Latin name > Hebrew > description);
- * - two different concrete buyer names stay two exits (a real second deal, or a dispute left to a person).
+ * - a buyer name that only adds words to the other ("Palo Alto" / "Palo Alto Networks", Terra Security 2026-12-23) is the
+ *   same buyer at any date; the exit keeps the longer name;
+ * - since 24 Dec 2026 two different concrete buyer names within the window are the same exit too: one company is not
+ *   sold twice in a month. The exit keeps the stored buyer name, and the report becomes one more source.
  */
 
 export const EXIT_WINDOW_DAYS = 30;
@@ -52,9 +55,33 @@ export function acquirerSpecificity(name: string | null | undefined): number {
   return isHebrewName(n) ? 1 : 2;
 }
 
-/** The buyer name an exit keeps when two reports are merged: the more specific one, the stored one on a tie. */
+/** The buyer name an exit keeps when two reports are merged: the more specific one; the longer one when it only adds
+ * words ("Palo Alto" -> "Palo Alto Networks"); otherwise the stored one. */
 export function moreSpecificAcquirer(stored: string, incoming: string): string {
-  return acquirerSpecificity(incoming) > acquirerSpecificity(stored) ? incoming : stored;
+  const a = acquirerSpecificity(incoming), b = acquirerSpecificity(stored);
+  if (a !== b) return a > b ? incoming : stored;
+  return extendsName(incoming, stored) ? incoming : stored;
+}
+
+/** The words of a buyer name, without a legal suffix: "Palo Alto Networks, Inc." -> ["palo", "alto", "networks"]. */
+function nameWords(name: string): string[] {
+  return name
+    .toLowerCase()
+    .normalize("NFKC")
+    .replace(/[,.]?\s+(inc|ltd|llc|corp|corporation|plc|co|limited|gmbh|ag|sa|nv)\.?$/i, "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+/** True when `longer` is `shorter` with words added after it ("Palo Alto Networks" extends "Palo Alto"). */
+export function extendsName(longer: string, shorter: string): boolean {
+  const l = nameWords(longer), s = nameWords(shorter);
+  return s.length > 0 && l.length > s.length && s.join("").length >= 4 && s.every((w, i) => l[i] === w);
+}
+
+/** The same buyer: the same normalized name, or one that only adds words to the other. */
+export function sameBuyerName(a: string, b: string): boolean {
+  return (acquirerKey(a) !== "" && acquirerKey(a) === acquirerKey(b)) || extendsName(a, b) || extendsName(b, a);
 }
 
 /** A buyer name for comparison: lower case, letters and digits only (Hebrew kept), legal suffixes dropped. */
@@ -72,23 +99,22 @@ type ExitLike = { id: number; acquirerName: string; announcedDate: string; exitT
 
 /** True when two buyer names of the same target, close in time, are the same deal (see the module comment). */
 export function sameAcquirer(a: string, b: string): boolean {
-  if (acquirerKey(a) && acquirerKey(a) === acquirerKey(b)) return true;
+  if (sameBuyerName(a, b)) return true;
   return acquirerSpecificity(a) < 2 || acquirerSpecificity(b) < 2;
 }
 
 /**
  * The stored acquisition an incoming report of the same target belongs to, or undefined for a new exit.
- * Same buyer name: the same exit at any date (as before). Otherwise only within EXIT_WINDOW_DAYS, and only when one
- * of the two names is a description or Hebrew. Several candidates: the same name first, then the closest date.
+ * Same buyer (same name, or one that only adds words: "Palo Alto" / "Palo Alto Networks"): the same exit at any date.
+ * Otherwise any acquisition of the same target within EXIT_WINDOW_DAYS, whatever the buyer is called.
+ * Several candidates: the same buyer first, then the closest date, then the most specific buyer name.
  */
 export function findSameExit<T extends ExitLike>(existing: T[], incoming: { acquirerName: string; announcedDate: string }): T | undefined {
   const acquisitionsOnly = existing.filter((a) => (a.exitType ?? "Acquisition") !== "IPO");
-  const key = acquirerKey(incoming.acquirerName);
-  const byName = key ? acquisitionsOnly.find((a) => acquirerKey(a.acquirerName) === key) : undefined;
+  const byName = acquisitionsOnly.find((a) => sameBuyerName(a.acquirerName, incoming.acquirerName));
   if (byName) return byName;
   const near = acquisitionsOnly
     .filter((a) => /^\d{4}-\d{2}-\d{2}/.test(a.announcedDate) && dayDiff(a.announcedDate, incoming.announcedDate) <= EXIT_WINDOW_DAYS)
-    .filter((a) => sameAcquirer(a.acquirerName, incoming.acquirerName))
     .sort((x, y) => dayDiff(x.announcedDate, incoming.announcedDate) - dayDiff(y.announcedDate, incoming.announcedDate) || acquirerSpecificity(y.acquirerName) - acquirerSpecificity(x.acquirerName));
   return near[0];
 }

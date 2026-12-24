@@ -10,6 +10,7 @@
  *   - A company link counts only when the company's name is in the headline as a whole word: "Al-Monitor" does not
  *     name the company "Onit", "support" does not name "Port".
  */
+import { companyIsBuyer } from "./origin-text";
 
 /**
  * The one switch for showing news headlines anywhere on the site (overview box, company pages, their JSON APIs).
@@ -50,6 +51,19 @@ export function mentionsCompanyName(text: string, name: string): boolean {
   if (!n) return false;
   const pattern = escapeRe(n).replace(/\s+/g, "\\s+");
   return new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "iu").test(text);
+}
+
+/**
+ * The company a headline is about when it names several: visible companies first, then ones hidden for review, then
+ * other hidden ones (e.g. "Palo Alto Networks", hidden as not Israeli); among those, one the headline does not make the
+ * buyer ("Palo Alto Networks acquires Terra Security" is Terra's news); then the longest name. Before 24 Dec 2026 the
+ * first company in table order won, so Terra's news went to Palo Alto Networks.
+ */
+export function bestNewsMatch<C extends { name: string; hiddenReason: string | null }>(text: string, all: C[], headline = text): C | undefined {
+  const rank = (c: C) => (!c.hiddenReason ? 0 : /^pending review:/i.test(c.hiddenReason) ? 1 : 2);
+  return all
+    .filter((c) => mentionsCompanyName(text, c.name))
+    .sort((a, b) => rank(a) - rank(b) || Number(companyIsBuyer(a.name, headline)) - Number(companyIsBuyer(b.name, headline)) || b.name.length - a.name.length)[0];
 }
 
 export const NOT_TECH = "Not tech news";

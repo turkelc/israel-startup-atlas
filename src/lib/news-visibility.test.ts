@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { fillSpareSlots, mentionsCompanyName, NOT_TECH, showInNewsList, techVerdict, type NewsRow } from "./news-visibility";
+import { bestNewsMatch, fillSpareSlots, mentionsCompanyName, NOT_TECH, showInNewsList, techVerdict, type NewsRow } from "./news-visibility";
 
 const row = (o: Partial<NewsRow>): NewsRow => ({ signalType: "Ecosystem", matchedCompanyId: null, extractedAt: "2026-12-19T03:00:00Z", isTech: null, hiddenReason: null, ...o });
 
@@ -68,7 +68,7 @@ test("extraction: one object per headline with is_tech and a reason, in the same
   const queries = fs.readFileSync("src/lib/queries.ts", "utf8");
   assert.match(queries, /\.filter\(showInNewsList\)/, "the overview's news list");
   assert.match(queries, /isNull\(newsSignals\.hiddenReason\)/, "the company page's news list");
-  assert.match(fs.readFileSync("src/lib/news-sync.ts", "utf8"), /mentionsCompanyName\(`\$\{title\} \$\{summary\}`, c\.name\)/);
+  assert.match(fs.readFileSync("src/lib/news-sync.ts", "utf8"), /bestNewsMatch\(`\$\{title\} \$\{summary\}`, allCompanies, title\)/);
 });
 
 test("launch: news headlines hidden everywhere behind one flag; the pipeline keeps running", async () => {
@@ -83,4 +83,19 @@ test("launch: news headlines hidden everywhere behind one flag; the pipeline kee
   const nightly = fs.readFileSync("scripts/nightly.ts", "utf8");
   assert.match(nightly, /syncNewsFeeds\(\)/);
   assert.match(nightly, /extractPendingSignals\(\)/);
+});
+
+test("several companies in one headline: visible first, then not the buyer, then the longest name", () => {
+  const all = [
+    { id: 562, name: "Palo Alto Networks", hiddenReason: "not an Israeli company" },
+    { id: 1014, name: "Terra Security", hiddenReason: "pending review: Israeli origin not stated in the source" },
+  ];
+  assert.equal(bestNewsMatch("Palo Alto Networks acquires Terra Security", all)?.id, 1014, "Terra's news, not the buyer's");
+  const vis = [
+    { id: 1, name: "Cellebrite", hiddenReason: null },
+    { id: 2, name: "Vetric", hiddenReason: null },
+  ];
+  assert.equal(bestNewsMatch("Cellebrite Acquires Leading Web Intelligence Firm Vetric", vis)?.id, 2, "the bought company");
+  assert.equal(bestNewsMatch("Wiz raises $1B", [{ id: 3, name: "Wiz", hiddenReason: "duplicate of X" }, { id: 4, name: "Wiz", hiddenReason: null }])?.id, 4);
+  assert.equal(bestNewsMatch("Nothing here", vis), undefined);
 });

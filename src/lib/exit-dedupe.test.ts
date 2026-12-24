@@ -43,15 +43,30 @@ test("buyer names: a description, Hebrew, a name", async () => {
   assert.equal(moreSpecificAcquirer("סלברייט", "Cellebrite"), "Cellebrite");
   assert.equal(moreSpecificAcquirer("Cellebrite", "סלברייט"), "Cellebrite");
   assert.equal(sameAcquirer("Cellebrite Ltd.", "Cellebrite"), true);
-  assert.equal(sameAcquirer("Wix", "Monday.com"), false, "two concrete buyers are two deals");
+  assert.equal(sameAcquirer("Wix", "Monday.com"), false, "two concrete buyer names are not the same name");
 });
 
-test("same exit: same target within 30 days, unless two concrete buyers differ", async () => {
+test("Terra Security: \"Palo Alto\" and \"Palo Alto Networks\" are one buyer; the exit keeps the full name", async () => {
+  const { sameBuyerName, extendsName, findSameExit, moreSpecificAcquirer } = await import("./exit-dedupe");
+  assert.equal(sameBuyerName("Palo Alto", "Palo Alto Networks"), true);
+  assert.equal(sameBuyerName("Palo Alto Networks, Inc.", "Palo Alto"), true);
+  assert.equal(extendsName("Palo Alto Networks", "Palo Alto"), true);
+  assert.equal(sameBuyerName("Wix", "Wixel Group"), false, "a word, not a letter prefix");
+  assert.equal(sameBuyerName("SK", "SK Group"), false, "too short to extend");
+  assert.equal(moreSpecificAcquirer("Palo Alto", "Palo Alto Networks"), "Palo Alto Networks");
+  assert.equal(moreSpecificAcquirer("Palo Alto Networks", "Palo Alto"), "Palo Alto Networks");
+  const stored = [{ id: 206, acquirerName: "Palo Alto Networks", announcedDate: "2026-12-23", exitType: "Acquisition" }];
+  assert.equal(findSameExit(stored, { acquirerName: "Palo Alto", announcedDate: "2026-12-23" })?.id, 206);
+  assert.equal(findSameExit(stored, { acquirerName: "Palo Alto", announcedDate: "2027-03-01" })?.id, 206, "same buyer: any date");
+});
+
+test("same exit: same target within 30 days, whatever the buyer is called", async () => {
   const { findSameExit } = await import("./exit-dedupe");
   const stored = [{ id: 1, acquirerName: "Wix", announcedDate: "2026-12-01", exitType: "Acquisition" }];
   assert.equal(findSameExit(stored, { acquirerName: "Israeli company", announcedDate: "2026-12-20" })?.id, 1);
   assert.equal(findSameExit(stored, { acquirerName: "Israeli company", announcedDate: "2027-01-15" }), undefined, "45 days later");
-  assert.equal(findSameExit(stored, { acquirerName: "Monday.com", announcedDate: "2026-12-02" }), undefined);
+  assert.equal(findSameExit(stored, { acquirerName: "Monday.com", announcedDate: "2026-12-02" })?.id, 1, "one company is not sold twice in a month");
+  assert.equal(findSameExit(stored, { acquirerName: "Monday.com", announcedDate: "2027-02-01" }), undefined, "another buyer, two months later");
   assert.equal(findSameExit(stored, { acquirerName: "Wix", announcedDate: "2027-06-01" })?.id, 1, "same buyer: same exit at any date, as before");
   const ipo = [{ id: 2, acquirerName: "NASDAQ: ABC", announcedDate: "2026-12-01", exitType: "IPO" }];
   assert.equal(findSameExit(ipo, { acquirerName: "Israeli company", announcedDate: "2026-12-02" }), undefined, "an IPO is never merged with an acquisition");
@@ -109,8 +124,14 @@ test("Swarmly and Vetric: one exit each, the most specific buyer, every source k
   assert.equal(vx[0].priceUsd, 60_000_000);
   assert.equal(vetric.valuationSource, "Acquisition by Cellebrite");
 
-  // A different concrete buyer of the same company is a second exit.
+  // Another buyer name two days later is the same exit (one company is not sold twice in a month): one more source.
   await ingestEvent({ kind: "acquisition", companyName: "Vetric", acquirerName: "Palantir", announcedDate: "2026-12-18", sourceUrl: "https://example.com/other" });
+  const after = await db.select().from(acquisitions).where(eq(acquisitions.targetCompanyId, vetric.id));
+  assert.equal(after.length, 1);
+  assert.equal(after[0].acquirerName, "Cellebrite", "the stored buyer name stays");
+  assert.ok(after[0].otherSources?.includes("https://example.com/other"));
+  // Months later, another buyer is a second exit.
+  await ingestEvent({ kind: "acquisition", companyName: "Vetric", acquirerName: "Palantir", announcedDate: "2027-04-01", sourceUrl: "https://example.com/later" });
   assert.equal((await db.select().from(acquisitions).where(eq(acquisitions.targetCompanyId, vetric.id))).length, 2);
 });
 
