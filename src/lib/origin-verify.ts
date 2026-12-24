@@ -9,14 +9,20 @@
  *    (FOREIGN_PER_SOURCE) only when a fetched page states a base outside Israel next to the name, with no Israeli link
  *    around it, and the model finds no Israeli founders and no R&D in Israel. Otherwise they stay visible.
  * Each company is searched at most twice (origin, a week apart) or once (foreign), within 45 days of its creation.
+ * Before any search, the text the Atlas already holds is read for free (confirmOriginsFromStoredText): headlines and
+ * summaries of news_signals that name the company, and the article that created it.
  */
 import { and, asc, eq, isNotNull, isNull, like } from "drizzle-orm";
 import { db } from "@/db";
-import { acquisitions, companies, fundingRounds, meta, syncLogs } from "@/db/schema";
+import { acquisitions, companies, fundingRounds, meta, newsSignals, syncLogs } from "@/db/schema";
 import { geminiSearchJson, hasGemini, searchAvailable, GeminiQuotaError } from "./gemini";
 import { NOT_ISRAELI_IN_SOURCE, SUSPECT_NAME_PREFIX } from "./company-guards";
 import { OUTLET_EVIDENCE_PREFIX } from "./outlets";
 import { fetchHtml } from "./logo";
+import { normalizeName } from "./ingest";
+import { mentionsCompanyName } from "./news-visibility";
+import { companyIsBuyer, originSentence, plainText } from "./origin-text";
+import { decodeGoogleNewsUrl, GOOGLE_GAP_MS, isGoogleNewsLink } from "./google-news-url";
 
 export const MAX_SEARCHES_PER_RUN = 10;
 export const FOREIGN_PER_SOURCE = "pending review: foreign company per a source";
@@ -201,8 +207,80 @@ async function searchForeign(c: typeof companies.$inferSelect, now: number) {
   return { failed, changed: !!found };
 }
 
+/** Hidden, not pending: the only deals stored for the company are its own purchases of other companies. */
+export const BUYER_NOT_TARGET = "not a startup event: the company is the buyer in its only deal";
+export const ARTICLE_READS_PER_RUN = 15;
+
+/** A publisher URL for a stored Google News link (no model; the link itself when it cannot be decoded). */
+async function publisherUrl(url: string): Promise<string> {
+  if (!isGoogleNewsLink(url)) return url;
+  const d = await decodeGoogleNewsUrl(url);
+  await new Promise((r) => setTimeout(r, GOOGLE_GAP_MS));
+  return d.url ?? url;
+}
+
+/**
+ * Free origin check for companies hidden as NOT_ISRAELI_IN_SOURCE, before any grounded search:
+ * 1. A company whose only stored deals are headlines that make it the buyer ("Cellebrite acquires Vetric") gets
+ *    BUYER_NOT_TARGET: it stays hidden and leaves the origin list.
+ * 2. Headlines and summaries already in news_signals that name the company (matched to it, or naming it as a whole
+ *    word), then the article that created it (read once): the first sentence that states its Israeli origin next to
+ *    its name (origin-text.ts) makes it visible, with that sentence and URL in israel_evidence.
+ */
+export async function confirmOriginsFromStoredText(log: (s: string) => void = () => {}) {
+  const hidden = await db.select().from(companies).where(eq(companies.hiddenReason, NOT_ISRAELI_IN_SOURCE));
+  if (!hidden.length) return { checked: 0, confirmed: 0, buyers: 0, articlesRead: 0 };
+  const signals = await db.select({ id: newsSignals.id, title: newsSignals.title, summary: newsSignals.summary, url: newsSignals.url, matched: newsSignals.matchedCompanyId })
+    .from(newsSignals);
+  const now = new Date().toISOString();
+  let confirmed = 0, buyers = 0, articlesRead = 0;
+  for (const c of hidden) {
+    const short = normalizeName(c.name);
+    const rounds = await db.select({ id: fundingRounds.id }).from(fundingRounds).where(eq(fundingRounds.companyId, c.id));
+    const exits = await db.select().from(acquisitions).where(eq(acquisitions.targetCompanyId, c.id));
+    if (!rounds.length && exits.length && exits.every((a) => a.summary && companyIsBuyer(c.name, a.summary, short))) {
+      await db.update(companies).set({ hiddenReason: BUYER_NOT_TARGET, updatedAt: now })
+        .where(and(eq(companies.id, c.id), eq(companies.hiddenReason, NOT_ISRAELI_IN_SOURCE)));
+      buyers++;
+      log(`  ${c.name}: the buyer in its only deal ("${exits[0].summary}"), stays hidden`);
+      continue;
+    }
+    const names = (t: string) => mentionsCompanyName(t, c.name) || (short.length >= 4 && mentionsCompanyName(t, short));
+    let found: { quote: string; url: string } | null = null;
+    for (const sg of signals) {
+      const text = `${sg.title}. ${sg.summary ?? ""}`;
+      if (sg.matched !== c.id && !names(text)) continue;
+      const quote = originSentence(c.name, text, short);
+      if (quote) { found = { quote, url: sg.url }; break; }
+    }
+    const state = await readState(c.id, "origin_text");
+    if (!found && !state && articlesRead < ARTICLE_READS_PER_RUN) {
+      const source = await creatingSource(c.id);
+      if (source) {
+        articlesRead++;
+        const url = await publisherUrl(source);
+        const page = isGoogleNewsLink(url) ? null : await fetchHtml(url, 12000);
+        const quote = page ? originSentence(c.name, plainText(page.html), short) : null;
+        if (quote) found = { quote, url: page!.finalUrl || url };
+        await writeState(c.id, "origin_text", { checks: 1, last: now, result: quote ? "confirmed" : page ? "not stated next to the name" : "article not read", url });
+      }
+    }
+    if (found) {
+      const url = await publisherUrl(found.url);
+      await db.update(companies)
+        .set({ hiddenReason: null, israelEvidence: `Israeli origin: "${found.quote}" (${url})`, updatedAt: now })
+        .where(and(eq(companies.id, c.id), eq(companies.hiddenReason, NOT_ISRAELI_IN_SOURCE)));
+      confirmed++;
+      log(`  ${c.name}: Israeli origin from stored text: "${found.quote}" (${url})`);
+    }
+  }
+  return { checked: hidden.length, confirmed, buyers, articlesRead };
+}
+
 export async function verifyNewCompanyOrigins(max = MAX_SEARCHES_PER_RUN) {
-  if (!hasGemini()) return { status: "skipped", reason: "GEMINI_API_KEY not set", searched: 0 };
+  // Free first: text already stored. Only companies still hidden after it are searched.
+  const fromText = await confirmOriginsFromStoredText();
+  if (!hasGemini()) return { status: "skipped", reason: "GEMINI_API_KEY not set", searched: 0, fromText };
   const now = Date.now();
   const newest = (a: { createdAt: string | null }, b: { createdAt: string | null }) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "");
   const hidden = (await db.select().from(companies).where(eq(companies.hiddenReason, NOT_ISRAELI_IN_SOURCE))).sort(newest);
@@ -233,10 +311,11 @@ export async function verifyNewCompanyOrigins(max = MAX_SEARCHES_PER_RUN) {
     syncType: "origin_check",
     status,
     itemsProcessed: confirmed + foreign,
-    message: `${searched} searches: ${confirmed} hidden companies confirmed Israeli and made visible, ${foreign} outlet-reported companies shown to be foreign and hidden for review.${skipped ? ` Stopped: ${skipped}.` : ""}`,
+    message: `Stored text: ${fromText.confirmed} confirmed Israeli, ${fromText.buyers} only the buyer in their deal (${fromText.articlesRead} articles read). ` +
+      `${searched} searches: ${confirmed} hidden companies confirmed Israeli and made visible, ${foreign} outlet-reported companies shown to be foreign and hidden for review.${skipped ? ` Stopped: ${skipped}.` : ""}`,
     createdAt: new Date().toISOString(),
   });
-  return { status: status === "partial" ? "success" : status, searched, confirmed, foreign, failed, skipped };
+  return { status: status === "partial" ? "success" : status, searched, confirmed, foreign, failed, skipped, fromText };
 }
 
 /** For the health report: hidden new companies, newest first, with the article that created them. */

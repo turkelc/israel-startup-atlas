@@ -10,7 +10,7 @@
 import { eq, isNull } from "drizzle-orm";
 import { separateTotal, TOTAL_IS_NOT_A_ROUND } from "./total-funding";
 import { db } from "@/db";
-import { newsSignals, companies, syncLogs } from "@/db/schema";
+import { newsSignals, companies, fundingRounds, acquisitions, syncLogs } from "@/db/schema";
 import { geminiJson, hasGemini } from "./gemini";
 import { ingestEvent, type DealEvent } from "./ingest";
 import { israeliEvidenceFound, NOT_ISRAELI_IN_SOURCE } from "./company-guards";
@@ -18,6 +18,7 @@ import { SECTORS as TAXONOMY } from "./sectors";
 import { outletEvidence, trustedIsraeliOutlet } from "./outlets";
 import { cleanDetails, EVENT_HINT, EVENT_TYPES, FUNCTIONS, matchCompany, recordNewsEvent, type EventType } from "./company-events";
 import { fillSpareSlots, techVerdict } from "./news-visibility";
+import { companyIsBuyer, hasHebrew, nonStartupFinancing, sameNameAcrossScripts } from "./origin-text";
 
 const SECTORS = [...TAXONOMY]; // one list for the whole app (src/lib/sectors.ts)
 
@@ -226,7 +227,15 @@ export async function extractPendingSignals(max = MAX_CANDIDATES) {
       errors++;
       continue; // stays pending, retried next run
     }
-    const byIndex = new Map(out.filter((d) => d.is_deal && d.company).map((d) => [d.i, d]));
+    // Not a deal of this company: the headline makes it the buyer ("Cellebrite acquires Vetric"), or the money is a
+    // bond, debt or a public/secondary offering, not a startup round (origin-text.ts).
+    const notItsDeal = (d: Extracted) => {
+      const s = batch[d.i];
+      if (!s || !d.company) return true;
+      if (d.kind !== "ipo" && companyIsBuyer(d.company, s.title)) return true;
+      return d.kind === "funding" && nonStartupFinancing(`${s.title} ${s.summary ?? ""}`) !== null;
+    };
+    const byIndex = new Map(out.filter((d) => d.is_deal && d.company && !notItsDeal(d)).map((d) => [d.i, d]));
     const eventByIndex = new Map(out.filter((d) => d.event_type && d.event_type !== "none" && d.event_company).map((d) => [d.i, d]));
     const answerByIndex = new Map(out.map((d) => [d.i, d]));
     for (let k = 0; k < batch.length; k++) {
@@ -260,7 +269,8 @@ export async function extractPendingSignals(max = MAX_CANDIDATES) {
         );
         const ev: DealEvent = {
           kind: d.kind,
-          companyName: d.company,
+          // A Hebrew name of a company already in the Atlas (same round or exit) is stored under that company.
+          companyName: (hasHebrew(d.company!) && (await latinNameFor(d.company!, d.kind, M(d.amount_musd), d.acquirer ?? null, s.publishedAt))) || d.company,
           tagline: d.description ?? null,
           sector: d.sector ?? null,
           announcedDate: s.publishedAt.slice(0, 10),
@@ -311,4 +321,28 @@ export async function extractPendingSignals(max = MAX_CANDIDATES) {
   // Every model call failed: the step failed (the headlines stay pending). Some failed: partial.
   const status = batches > 0 && errors === batches ? "error" : errors ? "partial" : "success";
   return { status, events, companyEvents, created, candidates: candidates.length, waiting, failedCalls: errors };
+}
+
+/**
+ * The Atlas company a Hebrew company name stands for (אירגיולר = Irregular): its Latin name shares the Hebrew name's
+ * consonant skeleton, and it has the same deal within 30 days: a round of the same amount (±10%) or an exit.
+ * Null when no single company fits; the Hebrew name is then kept.
+ */
+export async function latinNameFor(hebrewName: string, kind: string, amountUsd: number | null, acquirer: string | null, publishedAt: string): Promise<string | null> {
+  const day = Date.parse(publishedAt.slice(0, 10));
+  if (Number.isNaN(day)) return null;
+  const near = (d: string | null) => Boolean(d) && Math.abs(Date.parse(d!.length === 7 ? `${d}-01` : d!.slice(0, 10)) - day) <= 30 * 24 * 3600 * 1000;
+  const named = (await db.select({ id: companies.id, name: companies.name }).from(companies)).filter((c) => !hasHebrew(c.name) && sameNameAcrossScripts(hebrewName, c.name));
+  const fits: string[] = [];
+  for (const c of named) {
+    if (kind === "funding") {
+      if (!amountUsd) continue;
+      const rounds = await db.select().from(fundingRounds).where(eq(fundingRounds.companyId, c.id));
+      if (rounds.some((r) => near(r.announcedDate) && r.amountUsd && Math.abs(r.amountUsd - amountUsd) <= 0.1 * amountUsd)) fits.push(c.name);
+    } else {
+      const exits = await db.select().from(acquisitions).where(eq(acquisitions.targetCompanyId, c.id));
+      if (exits.some((a) => near(a.announcedDate) && (kind === "ipo" ? a.exitType === "IPO" : !acquirer || a.exitType !== "IPO"))) fits.push(c.name);
+    }
+  }
+  return fits.length === 1 ? fits[0] : null;
 }

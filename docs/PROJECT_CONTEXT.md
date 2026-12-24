@@ -83,6 +83,10 @@ portfolio_skips, company_events + company_event_sources (news events of Atlas co
   unverified; non-destructive (marks unverified, never deletes). `src/db/overrides.ts` = manual website fixes
 - `logo.ts`: logo from site HTML (apple-touch-icon > svg > largest), served via `/api/logo?d=domain`; a white-only
   SVG (invisible on the white tile) is rejected
+- `origin-text.ts` + `origin-verify.ts confirmOriginsFromStoredText`: before any grounded origin search, stored
+  headlines/summaries and the creating article are read for an Israeli origin stated next to the name (quote + URL in
+  israel_evidence); a company whose only deal makes it the buyer gets `not a startup event: …`. Extraction skips buyer
+  headlines and bond/debt/public-offering "rounds", and maps Hebrew names to the Latin company with the same round
 - `parked-domain.ts`: a site that redirects to, or is served by, a domain-parking/marketplace host (aftermarket,
   sedo, afternic, nameagents, …) or offers the domain for sale is never stored as a website (enrich, portfolio) or logo
 - `SHOW_NEWS` (`news-visibility.ts`): one switch for every news headline list (overview box, company pages); off since
