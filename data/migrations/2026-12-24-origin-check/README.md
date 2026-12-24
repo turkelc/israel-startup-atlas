@@ -19,12 +19,41 @@ turso db shell israel-startup-atlas < data/migrations/2026-12-24-origin-check/ve
   shows them (parts 2 and 3). The Cellebrite/Enlight/TAT/Sela statement runs only when a company has no rounds and does
   have an exit, which is what the articles indicate.
 
+## Changes after the production preview (24 Dec)
+
+| Check | Finding | What `apply.sql` does |
+|---|---|---|
+| **Terra: company 562** | 562 is **Palo Alto Networks**, the buyer, hidden as "not an Israeli company". It is not a second Terra. The id comes from the local snapshot, whose ids match production up to ~950; `preview.sql` part 6 shows the row. | Wrong news matches fixed: Terra headlines matched to 562 (20897, 20899, 20218, and any other with "Terra") go to 1014. Other Palo Alto headlines stay on 562. Every statement also checks slug `palo-alto-networks`. |
+| **Terra: two exits** | 206 "Palo Alto Networks" $500M (Investing.com) and 207 "Palo Alto" $550M (CTech) are one sale. | **Keeps 206**, buyer "Palo Alto Networks". 207's URL(s) go into 206's `other_sources`. 207 stays in the table but is detached from the company (`target_company_id` NULL, summary starts "Duplicate of exit 206"), so it is not listed or counted. Nothing is deleted. Terra then gets status Acquired and valuation $500M, "Acquisition by Palo Alto Networks". |
+| **Terra: price** | Investing.com and Globes say $500M; CTech says $550M. | Exits have no note column, so I kept **$500M**, the figure most sources give. |
+| **Irregular: round 1006** | Irregular (990) has only round 997 (Series B, $200M, 15 Dec 2026). Round 1006 (Seed + Series A, 2025-09, $80M) is only on the duplicate (989). | **Moves 1006 to 990**, with its investors and source, plus any other round 989 has that 990 lacks (same month, amount within 10%). 989's $200M round duplicates 997 and stays on the hidden duplicate. Irregular's total becomes $280M; its last round stays the Series B. |
+| **Vetric: 956 and 1002** | 1002 is the visible Vetric (exit 193, Cellebrite). **956 could not be read:** it is hidden, and production ids above ~950 no longer match the local snapshot (local 956 is Smart Shooter, which is 973 in production). | **Covers both cases** (`preview.sql` part 9 shows which applies). **A:** if 956 is named "Vetric" and 1002 has at least as much history (rounds + exits + jobs + news), 956 is merged into 1002 and hidden as `duplicate of Vetric`. Its exit near 193 adds its URL to 193's `other_sources`. **B:** if 956 is another company, only the headlines about Vetric (Latin or Hebrew spelling, not naming 956) move to 1002. If 956 is a Vetric with more history than 1002, nothing changes; tell me and I'll merge the other way. |
+
+Tested on two copies with these production ids, one per Vetric case: preview ran, then apply twice (identical dump), then
+verify.
+
+### Code for these (same PR)
+- **Exit dedupe (`exit-dedupe.ts`):**
+  - Buyer names are normalized: a name that only adds words to the other ("Palo Alto" / "Palo Alto Networks") is the same
+    buyer at any date, and the exit keeps the longer name.
+  - Two reports of the same target within 30 days are the same exit, whatever each calls the buyer. This replaces the
+    earlier "two named buyers stay apart" rule.
+  - Tests: `exit-dedupe.test.ts`.
+- **News matching (`news-visibility.bestNewsMatch`, used by `news-sync`):** when a headline names several companies, the
+  match is decided in this order, with tests in `news-visibility.test.ts`:
+  1. visible companies, then ones pending review, then other hidden ones;
+  2. then the one the headline does not make the buyer;
+  3. then the longest name.
+
+  Before this, the first company in table order won, so "Palo Alto Networks acquires Terra Security" went to Palo Alto
+  Networks.
+
 ## Result per company
 
 | Company | Source that created it | Result | Quoted source |
 |---|---|---|---|
-| Terra Security | investing.com: "Palo Alto Networks to acquire Terra Security in AI defense deal" | **Israeli → visible.** The exit is real. | [CTech](https://www.calcalistech.com/ctechnews/article/cn64e4wv6), 23 Dec: "Palo Alto to acquire two-year-old Israeli AI cyber startup Terra for $550 million" |
-| אירגיולר | [Globes (Hebrew)](https://www.globes.co.il/news/article.aspx?did=1001567524): "אירגיולר מגייסת 200 מיליון דולר" | **Irregular in Hebrew → hidden as `duplicate of Irregular`.** Its rows move to Irregular, and the Globes article is added to Irregular's round 997. | The Hebrew name's consonants (r-g-l-r) match "Irregular"; it is the same $200M round on the same day (15 Dec). |
+| Terra Security | investing.com: "Palo Alto Networks to acquire Terra Security in AI defense deal" | **Israeli → visible**, one exit (206, Palo Alto Networks, $500M). | [CTech](https://www.calcalistech.com/ctechnews/article/cn64e4wv6), 23 Dec: "Palo Alto to acquire two-year-old Israeli AI cyber startup Terra for $550 million" |
+| אירגיולר | [Globes (Hebrew)](https://www.globes.co.il/news/article.aspx?did=1001567524): "אירגיולר מגייסת 200 מיליון דולר" | **Irregular in Hebrew → hidden as `duplicate of Irregular`.** Round 1006 and its other rows move to Irregular, and the Globes article is added to Irregular's round 997. | The Hebrew name's consonants (r-g-l-r) match "Irregular"; it is the same $200M round on the same day (15 Dec). |
 | Cellebrite | [businessnewsthisweek](https://businessnewsthisweek.com/business/cellebrite-acquires-leading-web-intelligence-firm-vetric/): "Cellebrite Acquires Leading Web Intelligence Firm Vetric" | **Buyer, not a startup event → stays hidden**, leaves the list | No origin next to the name. The release dateline "PETAH TIKVA, Israel" is not an origin statement. |
 | Enlight | [Globes](https://en.globes.co.il/en/article-enlight-acquires-german-renewables-developer-for-370m-1001567916): "Enlight acquires German renewables developer for €370m" | **Buyer, not a startup event → stays hidden** | Israeli, but not a startup deal: "Israeli company Enlight Renewable Energy (Nasdaq: ENLT; TASE: ENLT) announced this morning that it is buying 90% of German renewables developer EEF" |
 | TAT Technologies | [CTech](https://www.calcalistech.com/ctechnews/article/mko7g1mlo): "TAT Technologies to acquire U.S. aircraft maintenance business for $264 million" | **Buyer, not a startup event → stays hidden** | Only "the Israeli company", without the name |

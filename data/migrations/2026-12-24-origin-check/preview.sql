@@ -23,3 +23,23 @@ SELECT 'job_postings' AS t, COUNT(*) FROM job_postings WHERE company_id = (SELEC
 UNION ALL SELECT 'investor_portfolio', COUNT(*) FROM investor_portfolio WHERE company_id = (SELECT id FROM companies WHERE slug = 'company-1797366121051')
 UNION ALL SELECT 'news_signals', COUNT(*) FROM news_signals WHERE matched_company_id = (SELECT id FROM companies WHERE slug = 'company-1797366121051')
 UNION ALL SELECT 'company_events', COUNT(*) FROM company_events WHERE company_id = (SELECT id FROM companies WHERE slug = 'company-1797366121051');
+-- 6. Terra: company 562 (expected: Palo Alto Networks, hidden as not Israeli) and the Terra headlines matched to 562 or 1014
+SELECT id, slug, name, hidden_reason FROM companies WHERE id IN (562, 1014);
+SELECT id, matched_company_id, published_at, source, title FROM news_signals
+WHERE matched_company_id IN (562, 1014) AND (title LIKE '%Terra%' OR summary LIKE '%Terra%') ORDER BY published_at;
+-- 7. Terra's two exits (expected 206 Palo Alto Networks $500M, 207 Palo Alto $550M)
+SELECT id, target_company_id, acquirer_name, announced_date, price_usd, source_url, other_sources FROM acquisitions WHERE id IN (206, 207);
+-- 8. Irregular (990) and its Hebrew duplicate (989): rounds of each. Rounds only 989 has (e.g. 1006) move to 990.
+SELECT r.company_id, r.id, r.round_type, r.announced_date, r.amount_usd, r.source_url,
+  (SELECT COUNT(*) FROM round_investors ri WHERE ri.round_id = r.id) AS investors,
+  CASE WHEN r.company_id = 989 AND NOT EXISTS (SELECT 1 FROM funding_rounds k WHERE k.company_id = 990 AND substr(k.announced_date, 1, 7) = substr(r.announced_date, 1, 7)
+    AND (k.amount_usd = r.amount_usd OR abs(k.amount_usd - r.amount_usd) <= 0.1 * k.amount_usd)) THEN 'moves to 990' ELSE '' END AS action
+FROM funding_rounds r WHERE r.company_id IN (989, 990) ORDER BY r.company_id, r.announced_date;
+-- 9. Vetric: companies 956 and 1002, their history (rounds, exits, jobs, news) and the headlines matched to each.
+--    956 named "Vetric": merged into 1002 if 1002's history >= 956's. Otherwise only Vetric headlines move.
+SELECT c.id, c.slug, c.name, c.hidden_reason,
+  (SELECT COUNT(*) FROM funding_rounds WHERE company_id = c.id) AS rounds, (SELECT COUNT(*) FROM acquisitions WHERE target_company_id = c.id) AS exits,
+  (SELECT COUNT(*) FROM job_postings WHERE company_id = c.id) AS jobs, (SELECT COUNT(*) FROM news_signals WHERE matched_company_id = c.id) AS news
+FROM companies c WHERE c.id IN (956, 1002);
+SELECT id, matched_company_id, published_at, source, title FROM news_signals WHERE matched_company_id IN (956, 1002) ORDER BY published_at;
+SELECT id, target_company_id, acquirer_name, announced_date, price_usd, source_url FROM acquisitions WHERE target_company_id IN (956, 1002);
