@@ -125,7 +125,14 @@ portfolio_skips, company_events + company_event_sources (news events of Atlas co
   calls stop at 75%). A limit skips the step without an error. Key in the `x-goog-api-key` header, 45 s / 60 s
   timeouts, HTTP status + short key-free summary in sync_logs (`gemini_error`) and `/api/health` (`gemini`);
   402 and 429 get their own heading in the morning mail. Limits can be raised with the repo variables
-  `GEMINI_MONTHLY_USD`, `GEMINI_GROUNDED_PER_DAY`, `GEMINI_GROUNDED_QUERIES_PER_MONTH`
+  `GEMINI_MONTHLY_USD`, `GEMINI_GROUNDED_PER_DAY`, `GEMINI_GROUNDED_QUERIES_PER_MONTH`.
+  Since Dec 25 2026: every call sends `thinkingConfig.thinkingLevel` = `GEMINI_THINKING_LEVEL` (default `low`;
+  `off` sends nothing; dropped for the run if the model answers HTTP 400 about it). Tokens are counted from
+  `totalTokenCount` (thinking and search results included, whatever field reports them); a call that times out
+  or returns unreadable JSON is counted with an estimate (prompt length / 4 in, 4,000 out,
+  `gemini:<month>:estimated`). Per-step month counters `gemini:<month>:step:<step>:<calls|in_tokens|out_tokens|queries>`
+  and `gemini:<day>:calls:<step>` feed `by_step` in `/api/health`; the morning mail warns at 50% and 80% of the
+  monthly cap (`budget_warning_pct`). Only `geminiSearchJson` attaches `google_search` (a test enforces it)
 - `format.ts`: `roundCategory()` + `ROUND_CATEGORIES` (Pre-Seed, Seed, Series A, B, C, D+, Growth & Other,
   Undisclosed); `jobDateLabel()` ("Posted <date>" or "Added <date>", in UTC)
 - `queries.ts`: all page data; overview is 2026-only (`OVERVIEW_YEAR`)
@@ -176,7 +183,11 @@ tab has an "Exit" column with Acquisition / IPO badges, no Status column), Inves
   Repo secrets: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `GEMINI_API_KEY`
 - Gemini billing: prepaid credits, auto-reload off. Grounding is billed per search query ($14 / 1,000 on
   Gemini 3+; one prompt often runs 2–3 queries). The "5,000 free a month" assumption did not hold: December
-  2026 cost ₪53.8, ₪5.6 of it tokens. Target: ≤ ₪15 a month, enforced by `gemini-budget.ts`
+  2026 cost ₪53.8, ₪5.6 of it tokens. Target: ≤ ₪15 a month, enforced by `gemini-budget.ts`.
+  Dec 25 2026: credits ran out (HTTP 402). AI Studio showed ₪3–8 a day after the Dec 18 caps while the counter
+  showed ~$0.05 a day (356 calls, 334k tokens, 57 queries in 25 days): the counter missed billed tokens
+  (default dynamic thinking, billed as output) and calls that timed out. Fixed by the thinking cap and the
+  counting above; compare AI Studio with `by_step` after a day
 - Nightly time limits: each step has its own budget and the run has a deadline (`NIGHTLY_DEADLINE_MIN`); the
   `record` step always runs. Job timeouts: quick 11 min, full 32 min
 

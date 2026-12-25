@@ -101,15 +101,29 @@ var AtlasHealth = (function () {
     if (g.budget_reached) {
       out.push({ kind: "budget", heading: "GEMINI MONTHLY BUDGET REACHED", subject: "Gemini monthly budget reached",
         text: "This month's Gemini budget is used ($" + g.month.cost_usd + " of $" + g.limits.monthly_usd + "): Gemini steps are skipped until next month." });
+    } else if (g.budget_warning_pct) {
+      // 50% and 80% of the monthly cap: a warning while there is still money left (and before prepaid credits run out).
+      out.push({ kind: "budget_" + g.budget_warning_pct, heading: "GEMINI BUDGET " + g.budget_warning_pct + "% USED",
+        subject: "Gemini budget " + g.budget_warning_pct + "% used",
+        text: "Gemini this month: $" + g.month.cost_usd + " of the $" + g.limits.monthly_usd + " cap (" + g.budget_pct + "%)." +
+          (g.by_step && g.by_step.length ? " Most of it: " + topSteps(g.by_step) + "." : "") +
+          " Check the prepaid credits in Google AI Studio (Billing) before they run out." });
     }
     return out;
   }
 
-  /** One line: this month's spend and today's grounded searches, for every mail. */
+  /** The three steps that cost most this month: "extraction $0.41, round_verify $0.12, origin $0.05". */
+  function topSteps(steps) {
+    return steps.slice(0, 3).map(function (s) { return s.step + " $" + s.cost_usd; }).join(", ");
+  }
+
+  /** One line: this month's spend against the cap, the costliest steps and today's grounded searches, for every mail. */
   function geminiUsageLine(health) {
     var g = health && health.gemini;
     if (!g) return null;
-    return "Gemini this month: $" + g.month.cost_usd + " (about " + g.month.cost_nis + " NIS) of $" + g.limits.monthly_usd +
+    return "Gemini this month (counter): $" + g.month.cost_usd + " (about " + g.month.cost_nis + " NIS) of the $" + g.limits.monthly_usd + " cap" +
+      (g.budget_pct !== undefined && g.budget_pct !== null ? " (" + g.budget_pct + "%)" : "") +
+      (g.by_step && g.by_step.length ? ", most of it " + topSteps(g.by_step) : "") +
       "; grounded searches today " + g.today.grounded + " of " + g.limits.grounded_per_day + ", search queries this month " + g.month.queries +
       " of " + g.limits.grounded_queries_per_month + "; skipped calls this month " + g.month.skipped + ".";
   }
