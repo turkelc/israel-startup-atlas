@@ -81,3 +81,4 @@ jobs:
           GEMINI_MONTHLY_USD: ${{ vars.GEMINI_MONTHLY_USD }}
           GEMINI_GROUNDED_PER_DAY: ${{ vars.GEMINI_GROUNDED_PER_DAY }}
           GEMINI_GROUNDED_QUERIES_PER_MONTH: ${{ vars.GEMINI_GROUNDED_QUERIES_PER_MONTH }}
+          GEMINI_THINKING_LEVEL: ${{ vars.GEMINI_THINKING_LEVEL }} # empty = low; minimal / off to cut further

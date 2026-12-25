@@ -2,12 +2,18 @@
  * Gemini spending guard: hard daily and monthly counters in the `meta` table (no schema change), shared by every run
  * that uses the same database (GitHub Actions on Turso, or a local script on data/il-finder.db).
  *
- * Prices from the official page (https://aistudio.google.com/docs/pricing, read 16 Dec 2026), Gemini 3.5 Flash-Lite,
- * paid tier: input $0.30 and output $2.50 per 1M tokens (output includes thinking); Grounding with Google Search
- * $14 per 1,000 search queries after 5,000 free a month, and "a customer-submitted request … may result in one or
- * more queries to Google Search. You will be charged for each individual search query performed."
- * The guard counts the queries each grounded answer reports (groundingMetadata.webSearchQueries) and, to be safe,
- * prices every one of them as billed (it ignores the free 5,000).
+ * Prices from the official page (https://aistudio.google.com/docs/pricing, read again 25 Dec 2026), section
+ * "Gemini 3.5 Flash-Lite", paid tier, Standard:
+ *   - "Input price": "$0.30 (text / image / video / audio)" per 1M tokens;
+ *   - "Output price (including thinking tokens)": "$2.50" per 1M tokens;
+ *   - "Grounding with Google Search*": "5,000 free search requests per month (shared across all Gemini 3 and newer
+ *     models), then $14 per 1,000 requests", with the footnote "A customer-submitted request to Gemini may result in
+ *     one or more queries to Google Search. You will be charged for each individual search query performed."
+ * The guard prices every request that carries the google_search tool as grounded: max(1, the queries it reports)
+ * x $0.014, ignoring the free 5,000 (worst case). Tokens come from usageMetadata.totalTokenCount, so thinking tokens
+ * and search-result tokens (toolUsePromptTokenCount) are counted whatever field the API reports them in. A call that
+ * fails after it was sent (timeout, network, unreadable answer) may still be billed: it is counted with an estimate
+ * (its prompt length and ESTIMATED_OUT_TOKENS_ON_FAILURE).
  *
  * When a limit is reached the call is not made: callers get GeminiBudgetSkip, skip the step quietly, and
  * GET /api/health reports it. Nothing here ever stores the API key or a request URL.
@@ -18,7 +24,7 @@ import { meta, syncLogs } from "@/db/schema";
 
 export const PRICES = {
   source: "https://aistudio.google.com/docs/pricing",
-  checked: "2026-12-16",
+  checked: "2026-12-25",
   inputUsdPerM: 0.3,
   outputUsdPerM: 2.5,
   groundingUsdPerQuery: 14 / 1000,
@@ -53,6 +59,24 @@ export function limits() {
 
 export type GroundedStep = "round_verify" | "funding_history" | "origin" | "website" | "discovery";
 
+/** Output tokens counted for a call that was sent but gave no usage (timeout, network error): a pessimistic guess. */
+export const ESTIMATED_OUT_TOKENS_ON_FAILURE = 4000;
+/** Health warnings at these shares of the monthly budget (the morning mail shows them before the money runs out). */
+export const WARN_AT = [0.5, 0.8];
+
+/**
+ * Billed tokens of one answer from its usageMetadata. Input: the prompt plus search results fed to the model
+ * (toolUsePromptTokenCount). Output: everything else in totalTokenCount (answer and thinking), or, when the total is
+ * missing, the answer plus thoughtsTokenCount.
+ */
+export function usageFromMetadata(u: Record<string, unknown> | null | undefined): { in_tokens: number; out_tokens: number } {
+  const n = (k: string) => Number(u?.[k]) || 0;
+  const input = n("promptTokenCount") + n("toolUsePromptTokenCount");
+  const parts = n("candidatesTokenCount") + n("thoughtsTokenCount");
+  const total = n("totalTokenCount");
+  return { in_tokens: input, out_tokens: Math.max(parts, total - input, 0) };
+}
+
 /** A call that was not made because a limit is reached (or the credits ran out earlier in this run). */
 export class GeminiBudgetSkip extends Error {
   constructor(public reason: string) {
@@ -71,6 +95,9 @@ const K = {
   monthIn: (m: string) => `gemini:${m}:in_tokens`,
   monthOut: (m: string) => `gemini:${m}:out_tokens`,
   monthSkipped: (m: string) => `gemini:${m}:skipped`,
+  monthEstimated: (m: string) => `gemini:${m}:estimated`,
+  monthStep: (m: string, step: string, f: string) => `gemini:${m}:step:${step}:${f}`,
+  dayStepCalls: (d: string, step: string) => `gemini:${d}:calls:${step}`,
   dayError: (d: string, status: string) => `gemini:${d}:error:${status}`,
   lastError: "gemini:last_error",
 };
@@ -98,13 +125,30 @@ export function costUsd(u: { in_tokens: number; out_tokens: number; queries: num
 
 export async function monthUsage(now = new Date()) {
   const m = monthKey(now);
-  const v = await read([K.monthCalls(m), K.monthIn(m), K.monthOut(m), K.monthGrounded(m), K.monthQueries(m), K.monthSkipped(m)]);
+  const v = await read([K.monthCalls(m), K.monthIn(m), K.monthOut(m), K.monthGrounded(m), K.monthQueries(m), K.monthSkipped(m), K.monthEstimated(m)]);
   const u = {
     month: m,
     calls: v[K.monthCalls(m)], in_tokens: v[K.monthIn(m)], out_tokens: v[K.monthOut(m)],
     grounded: v[K.monthGrounded(m)], queries: v[K.monthQueries(m)], skipped: v[K.monthSkipped(m)],
+    estimated_calls: v[K.monthEstimated(m)],
   };
   return { ...u, cost_usd: Math.round(costUsd(u) * 1000) / 1000 };
+}
+
+/** This month by step: calls, tokens, grounded requests and cost, most expensive first (for /api/health). */
+export async function monthByStep(now = new Date()) {
+  const m = monthKey(now);
+  const rows = await db.select().from(meta).where(like(meta.key, `gemini:${m}:step:%`));
+  const steps = new Map<string, { step: string; calls: number; in_tokens: number; out_tokens: number; queries: number }>();
+  for (const r of rows) {
+    const [, , , step, f] = r.key.split(":");
+    const s = steps.get(step) ?? { step, calls: 0, in_tokens: 0, out_tokens: 0, queries: 0 };
+    if (f === "calls" || f === "in_tokens" || f === "out_tokens" || f === "queries") s[f] = Number(r.value) || 0;
+    steps.set(step, s);
+  }
+  return [...steps.values()]
+    .map((s) => ({ ...s, cost_usd: Math.round(costUsd(s) * 1000) / 1000 }))
+    .sort((a, b) => b.cost_usd - a.cost_usd);
 }
 
 // Credits used up (HTTP 402) earlier in this process: no further call is attempted in this run.
@@ -149,13 +193,23 @@ export async function reserve(opts: { grounded?: GroundedStep; essential?: boole
   await add(K.monthGrounded(monthKey(now)), 1);
 }
 
-/** After a call: tokens (thinking included in output) and the search queries the answer reports. */
-export async function recordUsage(u: { in_tokens: number; out_tokens: number; queries: number }, now = new Date()) {
+/**
+ * After a call: tokens (thinking included in output), grounded requests priced as queries (at least 1 each), per
+ * step as well. estimated: the call gave no usage (timeout, network error) and these are guesses. Every counter is
+ * one atomic UPDATE ... SET value = value + ? (add), so runs never lose each other's counts.
+ */
+export async function recordUsage(u: { in_tokens: number; out_tokens: number; queries: number }, step = "model", now = new Date(), estimated = false) {
   const m = monthKey(now);
   await add(K.monthCalls(m), 1);
   await add(K.monthIn(m), u.in_tokens);
   await add(K.monthOut(m), u.out_tokens);
   await add(K.monthQueries(m), u.queries);
+  if (estimated) await add(K.monthEstimated(m), 1);
+  await add(K.monthStep(m, step, "calls"), 1);
+  await add(K.monthStep(m, step, "in_tokens"), u.in_tokens);
+  await add(K.monthStep(m, step, "out_tokens"), u.out_tokens);
+  await add(K.monthStep(m, step, "queries"), u.queries);
+  await add(K.dayStepCalls(dayKey(now), step), 1);
 }
 
 /** The API key never appears in a summary (the key goes in a header, but an error text could echo it). */
@@ -219,6 +273,8 @@ export async function geminiHealth(now = new Date()) {
       lastError = null;
     }
     const month = await monthUsage(now);
+    const share = L.monthlyUsd > 0 ? month.cost_usd / L.monthlyUsd : 0;
+    const warnAt = [...WARN_AT].reverse().find((w) => share >= w) ?? null;
     return {
       today: {
         date: d,
@@ -229,6 +285,9 @@ export async function geminiHealth(now = new Date()) {
       month: { ...month, cost_nis: Math.round(month.cost_usd * USD_TO_NIS * 10) / 10 },
       limits: { monthly_usd: L.monthlyUsd, grounded_per_day: L.groundedPerDay, grounded_queries_per_month: L.groundedQueriesPerMonth, per_step_per_day: L.perStepPerDay },
       budget_reached: month.cost_usd >= L.monthlyUsd,
+      budget_pct: Math.round(share * 1000) / 10,
+      budget_warning_pct: warnAt === null ? null : Math.round(warnAt * 100),
+      by_step: await monthByStep(now),
       last_error: lastError,
     };
   } catch {

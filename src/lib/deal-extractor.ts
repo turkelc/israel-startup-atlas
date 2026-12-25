@@ -107,12 +107,17 @@ async function extractWithGemini(
   text: string,
   apiKey: string
 ): Promise<Partial<ExtractedDeal>> {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"}:generateContent?key=${encodeURIComponent(
-    apiKey
-  )}`;
+  // The Atlas key goes through the shared client: counted, capped, low thinking.
+  if (apiKey === process.env.GEMINI_API_KEY) {
+    const { geminiJson } = await import("./gemini");
+    return geminiJson<Partial<ExtractedDeal>>(`${EXTRACTION_SYSTEM_PROMPT}\n\nARTICLE TEXT:\n${text.slice(0, 12000)}`, null, { step: "extract_deal" });
+  }
+  // A key typed into the local admin page: its owner's account, not the Atlas counter. The key goes in a header,
+  // never in the URL (URLs end up in logs).
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"}:generateContent`;
   const res = await fetch(endpoint, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
       contents: [
         {
